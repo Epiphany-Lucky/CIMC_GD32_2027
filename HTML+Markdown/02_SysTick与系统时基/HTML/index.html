@@ -19,7 +19,7 @@
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">第 02 课 · 先建立统一时间</p>
         <h2>SysTick 每 1 ms 敲一次钟，任务只需要判断：现在是不是轮到我了？</h2>
-        <p>本课参考 <span class="inline-code">081501/APP/User/systick.c</span> 与 <span class="inline-code">081501/APP/User/gd32f4xx_it.c</span>。示例保留原文件名、函数名和关键变量名，只重新组织讲解，重点解释“中断维护时间、主循环使用时间”的设计边界。</p>
+        <p>本课对应当前工程的 <span class="inline-code">APP_V1/User/systick.c</span> 与 <span class="inline-code">APP_V1/User/gd32f4xx_it.c</span>。SysTick 中断维护时间，主循环读取时间并推进业务。</p>
     </div></section>
 
     <section id="from-zero" class="section" data-reveal><div class="section-card">
@@ -46,7 +46,7 @@
     </div></section>
 
     <section id="code" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">教学重写：APP/User/systick.c</h2><p class="section-lead">这段代码保留原工程的文件名、函数名和关键变量名，只重新排版并补充注释，方便课堂逐行阅读。</p>
+        <h2 class="section-title">当前工程实现：APP_V1/User/systick.c</h2><p class="section-lead">当前工程复用 <span class="inline-code">delay_decrement()</span> 作为 1 ms 时基维护入口，同时更新延时倒计时和系统毫秒计数。</p>
         <div class="code-container"><div class="code-header"><span>APP/User/systick.c</span><button class="copy-btn" data-target="timebase-code">复制代码</button></div><pre><code id="timebase-code">volatile static uint32_t delay = 0U;
 volatile static uint32_t sys_ms = 0U;
 
@@ -69,6 +69,7 @@ void SysTick_Handler(void)
 void delay_decrement(void)
 {
     sys_ms++;
+
     if (delay != 0U)
     {
         delay--;
@@ -80,7 +81,7 @@ uint32_t get_system_ms(void)
     return sys_ms;
 }</code></pre></div>
         <div class="grid grid-2"><article class="info-card"><h3>为什么加 volatile</h3><p><span class="inline-code">sys_ms</span> 和 <span class="inline-code">delay</span> 会在中断中改变，也会在普通代码中被读取。<span class="inline-code">volatile</span> 告诉编译器：每次使用都要从实际存储位置读取，不能擅自假设它不会变化。</p></article><article class="info-card"><h3>为什么中断很短</h3><p>中断可能打断主循环或其他代码。计数器自增很快，复杂刷新、文件写入和协议解析则应该放在任务里。</p></article></div>
-        <div class="callout warning"><strong>教学代码边界</strong>本段保留了参考工程中的 <span class="inline-code">systick_config()</span>、<span class="inline-code">delay_decrement()</span> 和 <span class="inline-code">get_system_ms()</span> 定义名称，但仍然是为了讲解而重新排版的片段；真实工程还要结合头文件和启动文件确认中断链路。</div>
+        <div class="callout warning"><strong>当前接口</strong><span class="inline-code">get_system_ms()</span> 返回自 SysTick 启动以来的 32 位毫秒计数。计数器回绕后，周期任务应使用 <span class="inline-code">(uint32_t)(now_ms - last_run) &gt;= interval_ms</span> 判断间隔。</div>
     </div></section>
 
     <section id="compare" class="section" data-reveal><div class="section-card">
@@ -113,7 +114,7 @@ void report_periodically(void)
         <h2 class="section-title">练习与验收</h2>
         <div class="grid grid-3"><article class="info-card"><h3>练习 1：读频率</h3><p>如果内核时钟是 120 MHz，为什么除以 1000 可以得到 1 ms 的节拍配置值？请用“每秒多少次”解释。</p></article><article class="info-card"><h3>练习 2：改写等待</h3><p>把“启动后等待 2 秒再发送”的阻塞代码改写成状态变量加时间戳的形式。</p></article><article class="info-card"><h3>练习 3：解释回绕</h3><p>思考计时变量到达最大值后回到 0，为什么使用无符号差值仍然可以判断短周期？</p></article></div>
         <div class="quiz"><h3>自测：SysTick_Handler() 最适合做什么？</h3><button class="quiz-option">A. 刷新整块 OLED 并写入文件</button><button class="quiz-option">B. 维护系统时间和短延时计数</button><button class="quiz-option">C. 等待串口发送完成</button><div class="quiz-answer">答案：B。中断应保持短小、稳定、可预测；复杂工作交给主循环中的任务或状态机。</div></div>
-        <div class="callout success"><strong>本课验收标准</strong>学员能够画出“内核时钟 → SysTick → sys_ms → 周期任务”的链路，并能把一段明显阻塞的等待改成时间戳判断。</div>
+        <div class="callout success"><strong>本课验收标准</strong>学员能够画出“内核时钟 → SysTick → delay_decrement() → sys_ms → 周期任务”的链路，并能使用 get_system_ms() 把一段明显阻塞的等待改成时间戳判断。</div>
     </div></section>
 </main>
 <footer class="footer">第 02 课 · 教学示例依据 081501 的系统时基设计整理</footer>

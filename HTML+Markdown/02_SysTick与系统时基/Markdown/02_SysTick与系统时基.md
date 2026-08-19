@@ -31,11 +31,11 @@
 2. 一个功能等待时，其他功能可能无法及时运行。
 3. 很难回答“这个任务究竟多久运行一次”。
 
-因此需要一个全系统共享的时间变量。参考代码位于：
+因此需要一个全系统共享的时间变量。当前工程参考代码位于：
 
 ```text
-081501/APP/User/systick.c
-081501/APP/User/gd32f4xx_it.c
+APP_V1/User/systick.c
+APP_V1/User/gd32f4xx_it.c
 ```
 
 ## 二、1 ms 时基的组成
@@ -58,9 +58,9 @@ SysTick_Config(SystemCoreClock / 1000U);
 
 这只是时基原理示例。实际工程还要确认系统时钟已经初始化、SysTick 配置没有超出硬件范围，并且中断向量能够指向正确的处理函数。
 
-## 三、教学重写代码
+## 三、当前工程实现
 
-下面的代码保留 `081501/APP/User/systick.c` 中的文件名、函数名和关键变量名，只重新排版并补充注释，方便课堂讲解：
+下面的代码对应当前 `APP_V1/User/systick.c` 的实现。SysTick 每 1 ms 进入一次中断，`gd32f4xx_it.c` 中的 `SysTick_Handler()` 调用 `delay_decrement()`，由该函数同时维护阻塞延时和系统毫秒计数：
 
 ```c
 volatile static uint32_t delay = 0U;
@@ -85,6 +85,7 @@ void SysTick_Handler(void)
 void delay_decrement(void)
 {
     sys_ms++;
+
     if (delay != 0U)
     {
         delay--;
@@ -97,6 +98,8 @@ uint32_t get_system_ms(void)
 }
 ```
 
+`get_system_ms()` 返回自 SysTick 启动以来经过的毫秒数。计数器是 `uint32_t`，运行约 49.7 天后会回绕到 0；周期任务应使用无符号差值判断间隔，不要直接比较绝对时间大小。
+
 ### 逐段解释
 
 #### `volatile` 的作用
@@ -105,7 +108,7 @@ uint32_t get_system_ms(void)
 
 #### 为什么维护两个变量
 
-- `sys_ms` 是系统的绝对时间，用来给任务做时间戳比较。
+- `sys_ms` 是由 SysTick 中断维护的系统毫秒时间，用来给任务做时间戳比较。
 - `delay` 是一个简单的倒计时，可支持初始化阶段或低风险场景中的短等待。
 
 这两个变量的用途不同，不应混为一个变量。
@@ -167,7 +170,7 @@ if ((uint32_t)(now_ms - last_run) >= interval_ms)
 
 ## 六、本课练习
 
-1. 画出“内核时钟 → SysTick → `sys_ms` → 任务判断”的链路。
+1. 画出“内核时钟 → SysTick → `delay_decrement()` → `sys_ms` → 任务判断”的链路。
 2. 将“启动后阻塞等待 2 秒”的代码改成状态变量加时间戳。
 3. 解释 `volatile` 为什么不能简单理解成“速度更快”。
 4. 说明为什么 TF 卡写入不应该直接放在 SysTick 中断中。
@@ -177,6 +180,6 @@ if ((uint32_t)(now_ms - last_run) >= interval_ms)
 学员可以用自己的话回答：
 
 - SysTick 做了什么？
-- `sys_ms` 谁来更新？谁来读取？
+- `sys_ms` 谁来更新？`get_system_ms()` 谁来读取？
 - 阻塞等待为什么会影响其他任务？
 - 时间戳任务为什么必须保存“上次运行时间”？

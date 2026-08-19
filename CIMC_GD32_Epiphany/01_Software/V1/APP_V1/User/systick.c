@@ -35,7 +35,8 @@ OF SUCH DAMAGE.
 #include "gd32f4xx.h"
 #include "systick.h"
 
-volatile static uint32_t delay;
+volatile static uint32_t delay = 0U;
+volatile static uint32_t sys_ms = 0U;
 
 /*!
     \brief      configure systick
@@ -77,7 +78,20 @@ void delay_1ms(uint32_t count)
 */
 void delay_decrement(void)
 {
+    sys_ms++;
+
     if (0U != delay){
         delay--;
     }
+}
+
+/*!
+    \brief      get the system elapsed time in milliseconds
+    \param[in]  none
+    \param[out] none
+    \retval     elapsed milliseconds since systick started
+*/
+uint32_t get_system_ms(void)
+{
+    return sys_ms;
 }
