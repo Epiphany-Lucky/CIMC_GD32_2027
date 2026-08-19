@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_STDPERIPH_DRIVER,GD32F470</Define>
               <Undefine></Undefine>
-              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
+              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -409,6 +409,11 @@
               <FileType>1</FileType>
               <FilePath>..\HardWare\LED\LED.c</FilePath>
             </File>
+            <File>
+              <FileName>KEY.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\KEY\KEY.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -421,6 +426,16 @@
               <FileName>Function.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Function\Function.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_KEY.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_KEY.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_LED.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_LED.c</FilePath>
             </File>
           </Files>
         </Group>

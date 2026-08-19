@@ -17,6 +17,7 @@ virtualFolder:
     - name: HardWare
       files:
         - path: ../HardWare/LED/LED.c
+        - path: ../HardWare/KEY/KEY.c
       folders: []
     - name: Protocol
       files: []
@@ -24,6 +25,8 @@ virtualFolder:
     - name: Function
       files:
         - path: ../Function/Function.c
+        - path: ../Function/APP_KEY.c
+        - path: ../Function/APP_LED.c
       folders: []
     - name: HeaderFiles
       files:
@@ -99,6 +102,7 @@ targets:
         - ../CMSIS/GD/GD32F4xx/Include
         - .cmsis/include
         - RTE/_Epiphany_GD32_CIMC
+        - ../HardWare/KEY
       libList: []
     excludeList: []
     settings:

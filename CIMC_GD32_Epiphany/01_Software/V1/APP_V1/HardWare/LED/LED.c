@@ -14,10 +14,10 @@ void LED_Init(void)
     /* Set a deterministic initial state: all LEDs off. */
     gpio_bit_reset(LED_GPIO_PORT, LED_GPIO_PINS);
 }
-
 void led_disp(uint8_t *led_state)
 {
-    if (0 == led_state){
+    if (led_state == 0)
+    {
         return;
     }
 
@@ -28,5 +28,3 @@ void led_disp(uint8_t *led_state)
     gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_14, led_state[4] ? SET : RESET);
     gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_15, led_state[5] ? SET : RESET);
 }
-
-/****************************End*****************************/

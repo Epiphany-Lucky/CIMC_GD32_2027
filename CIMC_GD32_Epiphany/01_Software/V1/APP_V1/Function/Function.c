@@ -1,4 +1,6 @@
 #include "Function.h"
+#include "APP_KEY.h"
+#include "APP_LED.h"
 
 uint8_t task_num;
 
@@ -9,17 +11,18 @@ typedef struct
     uint32_t last_run;
 } TASK_T;
 
-void led_task(void);
-
 static TASK_T Scheduler_Task[] =
     {
-        {led_task, 500U, 0U}};
+        {APP_Key_Task, 10U, 0U},
+        {APP_LED_Task, 500U, 0U}};
 
 void System_Init(void)
 {
     systick_config(); // 时钟配置
 
     LED_Init(); // LED 初始化
+    Key_Init(); // KEY 初始化
+    APP_Key_Init(); // APP KEY 初始化
 
     task_num = sizeof(Scheduler_Task) / sizeof(TASK_T);
 }
@@ -39,15 +42,6 @@ void UsrFunction(void)
             Scheduler_Task[i].task_func();
         }
     }
-}
-
-void led_task(void)
-{
-    static uint8_t phase = 0U;
-
-    phase = (uint8_t)!phase;
-    ucLed[0] = phase;
-    led_disp(ucLed);
 }
 
 /****************************End*****************************/
