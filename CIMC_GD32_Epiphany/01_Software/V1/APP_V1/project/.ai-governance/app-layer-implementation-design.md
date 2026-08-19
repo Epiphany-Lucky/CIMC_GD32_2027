@@ -147,3 +147,50 @@
 - 简单模式：将宏设为 `0U` 时，按键连续 3 次采样一致才更新状态，不调用 `get_system_ms()`。
 - 构建结果：Keil 构建 `0 Error(s), 0 Warning(s)`；程序大小为 `Code=1872 RO-data=460 RW-data=52 ZI-data=1140`。
 - 未完成项：尚未进行实际硬件上板按键序列验证。
+
+## 十一、081501 原始 PE 按键映射恢复补充设计
+
+### 11.1 用户确认与现状证据
+
+- 用户确认原话：“是将按键换为原来的PE啊，在我的081501工程文件夹里有”。
+- `D:/desktop/2027年CIMC培训/081501/APP/Driver/KEY/key.c:3` 定义 `KEY_NUM=5U`，注释为 `PE7-PE11共5个普通按键`。
+- `D:/desktop/2027年CIMC培训/081501/APP/Driver/KEY/key.c:25-31` 定义普通按键引脚为 `GPIO_PIN_7`、`GPIO_PIN_8`、`GPIO_PIN_9`、`GPIO_PIN_10`、`GPIO_PIN_11`。
+- `D:/desktop/2027年CIMC培训/081501/APP/Driver/KEY/key.c:36-40` 使用 `RCU_GPIOE`、`GPIOE` 和 `GPIO_PUPD_PULLUP` 初始化 PE7～PE11。
+- `D:/desktop/2027年CIMC培训/081501/APP/Driver/KEY/key.c:162-171` 将 PA0 单独用于 `Key6_ExtiInit()` 唤醒路径；本次不把 PA0 纳入普通 APP_KEY 五键模型。
+- 变更前当前工程 `../HardWare/KEY/KEY.h:6-25` 曾是 `KEY_COUNT=4U`、PB0/PB1/PB2/PA0；本次已恢复为五个 PE 普通按键。
+
+### 11.2 复杂度重新判定（G1）
+
+| 硬条件 | 命中 | 依据 |
+|--------|------|------|
+| H1 涉及文件 ≥5 | 是 | 变更涉及 `HardWare/KEY/KEY.h`、`KEY.c`、`Function/APP_KEY.h`、`APP_KEY.c`、KEY Markdown/HTML、能力地图、任务归档，超过 5 个文件。 |
+| H2 改数据库结构 | 否 | 不涉及数据库。 |
+| H3 新增/改对外接口 | 否 | 保持 `Key_Init()`、`key_read_raw()`、`key_is_pressed()` 接口名，仅扩展按键编号范围。 |
+| H4 涉及权限/鉴权 | 否 | 不涉及权限。 |
+| H5 涉及资金/订单/库存 | 否 | 不涉及业务数据。 |
+| H6 改公共模块 | 是 | `KEY.h/.c` 被 `APP_KEY` 和聚合头文件复用，属于硬件公共入口。 |
+| H7 引入新依赖 | 否 | 复用现有 GD32 GPIO 和 APP 状态机，不引入 ebtn。 |
+| H8 跨端协同 | 否 | 只改嵌入式工程和本地课件。 |
+| H9 改构建/部署/CI | 否 | 文件仍在现有工程组中，不新增构建文件。 |
+| H10 业务口径不明 | 否 | 081501 明确定义普通按键为 PE7～PE11，PA0 为独立 Key6 唤醒。 |
+
+- 命中条数：2（H1、H6）。
+- 判定结果：中等，复用现有能力并执行实现。
+- 用户确认：是，依据用户当前消息和 `081501/APP/Driver/KEY/key.c` 的原始代码证据。
+
+### 11.3 G2 能力复用与设计
+
+- 复用：现有 `HardWare/KEY` 原始读取接口、`APP_KEY_BUTTON_T` 状态结构体、事件队列、长按/双击/组合键状态机、10 ms 调度任务。
+- 扩展：`KEY_COUNT` 从 4 扩展为 5，新增 `KEY5_ID` 和 `APP_KEY_MASK5`，将硬件端口统一为 GPIOE 的 PE7～PE11。
+- 明确不做：不保留 PB0/PB1/PB2/PA0 普通键映射；不把 PA0 Key6 唤醒 EXTI 纳入普通 APP_KEY；不修改 LED 逻辑；不引入 ebtn。
+- 主要风险：五键与旧四键事件编号兼容范围扩大；课程文档中旧的 PB/PA 映射必须全部替换，避免下载后按键号与课件不一致。
+- 验收：静态检查 PE7～PE11 和 `KEY_COUNT=5U`；编译高级模式与简单模式均为 0 Error/0 Warning；HTML/Markdown 不再把 PB0/PB1/PB2/PA0 作为当前普通按键实现。
+
+### 11.4 本次实现与 G3 结果
+
+- 硬件映射已完成：`../HardWare/KEY/KEY.h/.c` 使用 GPIOE 的 PE7、PE8、PE9、PE10、PE11，`KEY_COUNT=5U`，新增 KEY5 原始读取分支。
+- APP 映射已完成：`APP_KEY_BUTTON_T` 数组继续按 `KEY_COUNT` 自动扩展为五个实例，结构体事件状态机、组合键掩码和简单消抖分支无需复制实现。
+- 课件已同步：Key 的 HTML 与 Markdown 均更新为 PE7～PE11，并明确 PA0 仅属于 081501 的独立 Key6 唤醒 EXTI，不属于普通 APP_KEY。
+- 高级模式构建：`0 Error(s), 0 Warning(s)`，`Code=2372 RO-data=460 RW-data=56 ZI-data=1160`。
+- 简单模式构建：临时将 `APP_KEY_ENABLE_ADVANCED_EVENTS` 设为 `0U` 验证，`0 Error(s), 0 Warning(s)`，`Code=1868 RO-data=460 RW-data=52 ZI-data=1156`；源码已恢复为 `1U`。
+- G3 结论：代码、课件和构建验收通过；尚未替代实物上板验证，仍需在目标板上逐一确认 PE7～PE11 的电平和按键事件。

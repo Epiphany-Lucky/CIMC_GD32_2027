@@ -2,19 +2,14 @@
 
 void Key_Init(void)
 {
-    /* Enable GPIO clocks used by KEY1~KEY4. */
-    rcu_periph_clock_enable(RCU_GPIOA);
-    rcu_periph_clock_enable(RCU_GPIOB);
+    /* Enable GPIOE for the five ordinary keys PE7~PE11. */
+    rcu_periph_clock_enable(RCU_GPIOE);
 
     /* The course uses pull-up inputs and active-low keys. */
-    gpio_mode_set(KEY4_GPIO_PORT,
+    gpio_mode_set(KEY_GPIO_PORT,
                   GPIO_MODE_INPUT,
                   GPIO_PUPD_PULLUP,
-                  KEY4_GPIO_PIN);
-    gpio_mode_set(KEY1_GPIO_PORT,
-                  GPIO_MODE_INPUT,
-                  GPIO_PUPD_PULLUP,
-                  KEY123_GPIO_PINS);
+                  KEY_GPIO_PINS);
 }
 
 uint8_t key_is_pressed(uint8_t key_id)
@@ -33,6 +28,9 @@ uint8_t key_is_pressed(uint8_t key_id)
     case KEY4_ID:
         return (uint8_t)(gpio_input_bit_get(KEY4_GPIO_PORT, KEY4_GPIO_PIN) == RESET);
 
+    case KEY5_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY5_GPIO_PORT, KEY5_GPIO_PIN) == RESET);
+
     default:
         return 0U;
     }
@@ -42,7 +40,7 @@ uint8_t key_read_raw(void)
 {
     uint8_t key_value = 0U;
 
-    /* Keep the course mapping and checking order. KEY4 has the highest priority
+    /* Keep the course mapping and checking order. KEY5 has the highest priority
        when multiple keys are pressed at the same time. */
     if (key_is_pressed(KEY1_ID))
     {
@@ -59,6 +57,10 @@ uint8_t key_read_raw(void)
     if (key_is_pressed(KEY4_ID))
     {
         key_value = KEY4_ID;
+    }
+    if (key_is_pressed(KEY5_ID))
+    {
+        key_value = KEY5_ID;
     }
 
     return key_value;

@@ -17,6 +17,7 @@
 #define APP_KEY_MASK2 (1U << (KEY2_ID - 1U))
 #define APP_KEY_MASK3 (1U << (KEY3_ID - 1U))
 #define APP_KEY_MASK4 (1U << (KEY4_ID - 1U))
+#define APP_KEY_MASK5 (1U << (KEY5_ID - 1U))
 
 typedef enum
 {

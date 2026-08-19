@@ -11,211 +11,273 @@
 <div class="progress-bar"></div>
 <header class="site-header"><div class="header-content">
     <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
-    <h1 class="title">KEY：从电平变化到可靠事件</h1>
-    <p class="subtitle">上拉输入、扫描周期、消抖状态机、短按/长按/双击与外部中断</p>
-    <div class="course-meta"><span class="pill">PE7～PE11</span><span class="pill">低电平按下</span><span class="pill">10 ms 扫描</span><span class="pill">Key_Stat</span></div>
+    <h1 class="title">KEY：从 PE7～PE11 硬件输入到结构体事件</h1>
+    <p class="subtitle">使用 081501 原始普通按键引脚，逐层完成输入上拉、原始采样、结构体初始化和 APP 事件识别</p>
+    <div class="course-meta"><span class="pill">PE7～PE11</span><span class="pill">GPIOE</span><span class="pill">低电平按下</span><span class="pill">10 ms 扫描</span></div>
 </div></header>
-<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#pin">引脚与电平</a></li><li><a href="#raw">原始扫描</a></li><li><a href="#fsm">状态机与消抖</a></li><li><a href="#event">事件输出</a></li><li><a href="#app">应用层</a></li><li><a href="#exti">EXTI 对比</a></li><li><a href="#debug">实验验收</a></li></ul></nav>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#pins">引脚对应</a></li><li><a href="#hardware">硬件初始化</a></li><li><a href="#raw">原始采样</a></li><li><a href="#struct">结构体初始化</a></li><li><a href="#events">事件状态机</a></li><li><a href="#app">APP 应用</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
 <main>
     <section id="goal" class="section" data-reveal><div class="hero-card">
-        <p class="eyebrow">主线第 02 课 · 输入与事件</p>
-        <h2>按键不是“读到 0 就算按下”，而是一个会抖动、持续、重复和超时的时间信号。</h2>
-        <p>本课参考 <span class="inline-code">081501/APP/Driver/KEY/key.h</span> 与 <span class="inline-code">key.c</span>。保留 <span class="inline-code">Key_Init()</span>、<span class="inline-code">Key_Detect()</span>、<span class="inline-code">Key_Stat()</span>、<span class="inline-code">Key6_ExtiInit()</span>、<span class="inline-code">Key_Value</span> 等定义名，重新解释每一个状态变量为什么存在。</p>
+        <p class="eyebrow">当前工程同步版 · 不使用 ebtn</p>
+        <h2>按键不是“读到 0 就结束”，而是从物理输入逐步变成稳定事件的过程。</h2>
+        <p>本课件按 <span class="inline-code">081501/APP/Driver/KEY/key.c</span> 的五个普通按键编写：KEY1/PE7、KEY2/PE8、KEY3/PE9、KEY4/PE10、KEY5/PE11。硬件层位于 <span class="inline-code">HardWare/KEY</span>，状态机和用户运行函数位于 <span class="inline-code">Function/APP_KEY.c</span>。</p>
     </div></section>
 
-    <section id="from-zero" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">从零理解：按键为什么不能只读一次 GPIO</h2>
-        <p class="section-lead">初学者很容易把按键想成一个理想开关：按下就是 0，松开就是 1。但真实按键是机械结构，触点会弹跳；而“短按、长按、双击”又不是某一个时刻的电平，而是发生在一段时间里的行为。KEY 驱动的任务，就是把不干净的电压波形翻译成应用能理解的事件。</p>
-        <div class="analogy-card"><strong>生活中的对应关系：门铃按钮和前台记录员</strong><p>如果门铃触点抖动，门铃可能在一次按压中响很多次。消抖程序像前台记录员：它不会因为听到一次短促的“咔哒”就立即通知所有人，而是连续观察一小段时间，确认状态稳定后才记为一次按下。之后它还要拿着计时器观察按钮保持了多久，才能区分短按和长按；如果松开后很快又按下，才把两次短按合并成双击。</p></div>
-        <h3>1. 物理电平、稳定状态、应用事件是三件事</h3>
-        <div class="cause-chain"><div><strong>物理电平</strong>——GPIO 此刻读到高或低，它可能只是机械抖动中的某一个瞬间。</div><div><strong>稳定状态</strong>——连续多个采样周期都得到相同结果后，驱动才相信“确实按下”或“确实松开”。</div><div><strong>应用事件</strong>——在稳定状态和时间关系的基础上，驱动产生短按、长按、双击等一次性通知，并写入 <span class="inline-code">Key_Value</span>。</div></div>
-        <h3>2. 为什么上拉输入是“松开为 1、按下为 0”</h3>
-        <p>PE7～PE11 使用内部上拉时，可以把引脚想成一根被一根很细的橡皮筋拉向电源的线。按钮松开时，没有更强的路径改变它，所以读取到高电平；按钮按下时，触点把它接到地，地的作用更强，把电平拉低。这个电路决定了“低电平表示按下”，而不是 C 语言中的 0 天生就代表按下。驱动中先把这种物理关系转换为 <span class="inline-code">pressed</span> 逻辑量，后续状态机就可以只讨论“按下/松开”，不用每个函数都重复判断低有效。</p>
-        <h3>3. 时间参数为什么必须和扫描周期绑定</h3>
-        <p>假设 <span class="inline-code">KEY_SCAN_PERIOD_MS</span> 为 10 ms，消抖时间为 30 ms，那么程序至少需要连续观察 3 次相同采样。若任务实际只每 20 ms 运行一次，原来的 3 次采样已经变成 60 ms；若任务被阻塞，扫描间隔还会继续变长。也就是说，<span class="inline-code">KEY_DEBOUNCE_MS</span> 不是一个脱离调度器的魔法数字，它必须通过“扫描次数 × 每次扫描间隔”落实到真实时间。</p>
-        <h3>4. 用一条时间线理解短按、长按和双击</h3>
-        <div class="term-grid"><div class="term-card"><strong>短按</strong><span>按下稳定 → 保持时间未超过长按阈值 → 松开稳定 → 产生一次短按事件。</span></div><div class="term-card"><strong>长按</strong><span>按下稳定 → 持续计时达到长按阈值 → 只报告一次长按，避免每次扫描重复触发。</span></div><div class="term-card"><strong>双击</strong><span>第一次短按结束后进入等待窗口；窗口内第二次短按完成，才产生双击事件。</span></div></div>
-        <div class="misconception"><strong>常见误解：EXTI 能让按键天然可靠。</strong><p>EXTI 只能更快地告诉 CPU“引脚发生了边沿”，它不能消除触点抖动，也不能自动判断长按和双击。中断适合记录发生过变化，稳定解释仍然需要定时扫描或延时确认；复杂业务也不应直接塞进中断函数。</p></div>
+    <section id="pins" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：使用原始课件的按键引脚</h2>
+        <p class="section-lead">当前工程已恢复为 081501 原始普通按键的 PE7～PE11 映射；PA0 的 Key6 唤醒 EXTI 不纳入普通 APP_KEY 五键模型。</p>
+        <div class="table-wrap"><table><thead><tr><th>按键</th><th>端口/引脚</th><th>按下电平</th><th>逻辑 ID</th><th>组合掩码</th></tr></thead><tbody>
+            <tr><td>KEY1</td><td>PE7</td><td>低电平</td><td><span class="inline-code">KEY1_ID=1U</span></td><td>00001B</td></tr>
+            <tr><td>KEY2</td><td>PE8</td><td>低电平</td><td><span class="inline-code">KEY2_ID=2U</span></td><td>00010B</td></tr>
+            <tr><td>KEY3</td><td>PE9</td><td>低电平</td><td><span class="inline-code">KEY3_ID=3U</span></td><td>00100B</td></tr>
+            <tr><td>KEY4</td><td>PE10</td><td>低电平</td><td><span class="inline-code">KEY4_ID=4U</span></td><td>01000B</td></tr>
+            <tr><td>KEY5</td><td>PE11</td><td>低电平</td><td><span class="inline-code">KEY5_ID=5U</span></td><td>10000B</td></tr>
+        </tbody></table></div>
+        <div class="signal-strip"><div><strong>松开</strong><span>内部上拉 → 1</span></div><div><strong>按下</strong><span>接地 → 0</span></div><div><strong>硬件层</strong><span>转换为 pressed</span></div><div><strong>APP 层</strong><span>识别事件</span></div></div>
+        <div class="callout warning"><strong>引脚边界</strong>五个普通按键全部属于 GPIOE，可以使用一个 GPIOE 引脚掩码统一配置。PA0 在 081501 中是独立 Key6 唤醒输入，本课不把它加入普通按键数组。</div>
     </div></section>
 
-    <section id="pin" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第一步：先理解按键输入的默认电平</h2><p class="section-lead">参考工程使用 PE7～PE11 作为按键输入，并采用上拉输入：松开时为高电平，按下时通过按键接地变成低电平。</p>
-        <div class="signal-strip"><div><strong>PE7～PE11</strong><span>GPIO 输入</span></div><div><strong>内部上拉</strong><span>PUPD_PULLUP</span></div><div><strong>松开</strong><span>读取为 1</span></div><div><strong>按下</strong><span>读取为 0</span></div><div><strong>事件层</strong><span>Key_Value</span></div></div>
-        <div class="grid grid-3"><article class="info-card"><div class="icon">↑</div><h3>上拉输入</h3><p>内部电阻把引脚轻轻拉向 VCC，让按键松开时不会浮空。按下后外部接地，低电平覆盖上拉结果。</p></article><article class="info-card"><div class="icon">0/1</div><h3>有效电平</h3><p>驱动应先把物理读数转换成逻辑语义，例如 <span class="inline-code">pressed = (read == RESET)</span>，上层就不用重复判断低有效。</p></article><article class="info-card"><div class="icon">⚡</div><h3>机械抖动</h3><p>按键触点闭合不是一次干净跳变，几毫秒内可能出现高低高低的快速变化，直接读电平会生成多个假事件。</p></article></div>
-        <div class="code-container"><div class="code-header"><span>APP/Driver/KEY/key.h · 时间参数</span><button class="copy-btn" data-target="key-constants">复制代码</button></div><pre><code id="key-constants">#define KEY_SCAN_PERIOD_MS  10U
-#define KEY_DEBOUNCE_MS     30U
-#define KEY_SHORT_PRESS_MS  300U
-#define KEY_LONG_PRESS_MS   1000U
-#define KEY_DOUBLE_GAP_MS   350U
+    <section id="hardware" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：KEY.h 与 Key_Init() 硬件底层</h2>
+        <p class="section-lead">硬件层只做资源定义和 GPIO 初始化，不做消抖、长按或双击。</p>
+        <div class="code-container"><div class="code-header"><span>HardWare/KEY/KEY.h · 资源和接口</span><button class="copy-btn" data-target="key-header">复制代码</button></div><pre><code id="key-header">#define KEY_COUNT 5U
+
+#define KEY1_ID 1U
+#define KEY2_ID 2U
+#define KEY3_ID 3U
+#define KEY4_ID 4U
+#define KEY5_ID 5U
+
+#define KEY_GPIO_PORT GPIOE
+#define KEY_GPIO_PINS (GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9 | \
+                      GPIO_PIN_10 | GPIO_PIN_11)
+#define KEY1_GPIO_PORT KEY_GPIO_PORT
+#define KEY1_GPIO_PIN  GPIO_PIN_7
+#define KEY2_GPIO_PORT KEY_GPIO_PORT
+#define KEY2_GPIO_PIN  GPIO_PIN_8
+#define KEY3_GPIO_PORT KEY_GPIO_PORT
+#define KEY3_GPIO_PIN  GPIO_PIN_9
+#define KEY4_GPIO_PORT KEY_GPIO_PORT
+#define KEY4_GPIO_PIN  GPIO_PIN_10
+#define KEY5_GPIO_PORT KEY_GPIO_PORT
+#define KEY5_GPIO_PIN  GPIO_PIN_11
 
 void Key_Init(void);
-uint16_t Key_Detect(void);
-extern volatile uint16_t Key_Value;
-void Key_Stat(void);</code></pre></div>
-        <div class="callout warning"><strong>先确定采样周期，再谈毫秒参数</strong>如果 <span class="inline-code">Key_Detect()</span> 不是每 10 ms 被调用一次，那么 `KEY_DEBOUNCE_MS / KEY_SCAN_PERIOD_MS` 得到的采样次数就不成立。时间参数的单位必须和调用频率对应。</div>
+uint8_t key_read_raw(void);
+uint8_t key_is_pressed(uint8_t key_id);</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>HardWare/KEY/KEY.c · Key_Init()</span><button class="copy-btn" data-target="key-init">复制代码</button></div><pre><code id="key-init">void Key_Init(void)
+{
+    /* 1. 开启 GPIOE 时钟 */
+    rcu_periph_clock_enable(RCU_GPIOE);
+
+    /* 2. PE7～PE11：KEY1～KEY5，输入上拉 */
+    gpio_mode_set(KEY_GPIO_PORT,
+                  GPIO_MODE_INPUT,
+                  GPIO_PUPD_PULLUP,
+                  KEY_GPIO_PINS);
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">↑</div><h3>内部上拉</h3><p>松开时把输入稳定在高电平，避免 GPIO 浮空。</p></article><article class="info-card"><div class="icon">0</div><h3>低电平按下</h3><p>按键接地，GPIO 读到 <span class="inline-code">RESET</span>。</p></article><article class="info-card"><div class="icon">HW</div><h3>硬件职责</h3><p>只初始化和读取，不产生 APP 事件。</p></article></div>
     </div></section>
 
     <section id="raw" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第二步：把 GPIO 读数变成原始按键掩码</h2><p class="section-lead">原始扫描只负责回答“此刻哪些输入脚为低”，不负责消抖、长按或双击。把采样和解释分开，状态机才容易验证。</p>
-        <div class="code-container"><div class="code-header"><span>key.c · Key_Init 教学重写</span><button class="copy-btn" data-target="key-init">复制代码</button></div><pre><code id="key-init">void Key_Init(void)
+        <h2 class="section-title">第三步：把 GPIO 电平转换成逻辑按下</h2>
+        <p class="section-lead"><span class="inline-code">key_is_pressed()</span> 把“低电平有效”的硬件事实转换为“1 表示按下”的软件语义。</p>
+        <div class="code-container"><div class="code-header"><span>HardWare/KEY/KEY.c · key_is_pressed()</span><button class="copy-btn" data-target="key-read">复制代码</button></div><pre><code id="key-read">uint8_t key_is_pressed(uint8_t key_id)
 {
-    rcu_periph_clock_enable(RCU_GPIOE);
-    gpio_mode_set(GPIOE, GPIO_MODE_INPUT,
-                  GPIO_PUPD_PULLUP,
-                  GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9 |
-                  GPIO_PIN_10 | GPIO_PIN_11);
-
-    Key_Value = 0U;
-}
-
-/* 低电平表示按下：把物理输入转换成逻辑 bit mask。 */
-uint16_t Key_Detect(void)
-{
-    uint16_t value = 0U;
-
-    if (gpio_input_bit_get(GPIOE, GPIO_PIN_7) == RESET)  value |= 1U << 0;
-    if (gpio_input_bit_get(GPIOE, GPIO_PIN_8) == RESET)  value |= 1U << 1;
-    if (gpio_input_bit_get(GPIOE, GPIO_PIN_9) == RESET)  value |= 1U << 2;
-    if (gpio_input_bit_get(GPIOE, GPIO_PIN_10) == RESET) value |= 1U << 3;
-    if (gpio_input_bit_get(GPIOE, GPIO_PIN_11) == RESET) value |= 1U << 4;
-
-    return value;
+    switch (key_id)
+    {
+    case KEY1_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY1_GPIO_PORT,
+                                             KEY1_GPIO_PIN) == RESET);
+    case KEY2_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY2_GPIO_PORT,
+                                             KEY2_GPIO_PIN) == RESET);
+    case KEY3_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY3_GPIO_PORT,
+                                             KEY3_GPIO_PIN) == RESET);
+    case KEY4_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY4_GPIO_PORT,
+                                             KEY4_GPIO_PIN) == RESET);
+    case KEY5_ID:
+        return (uint8_t)(gpio_input_bit_get(KEY5_GPIO_PORT,
+                                             KEY5_GPIO_PIN) == RESET);
+    default:
+        return 0U;
+    }
 }</code></pre></div>
-        <div class="trace"><div class="trace-item"><div><h3>输入模式建立</h3><p>GPIOE 获得时钟，PE7～PE11 设为输入并打开内部上拉。</p></div></div><div class="trace-item"><div><h3>采样硬件</h3><p><span class="inline-code">gpio_input_bit_get()</span> 返回当前引脚电平，仍然可能处于抖动过程。</p></div></div><div class="trace-item"><div><h3>语义转换</h3><p>低电平被转换为 bit mask，后续代码只处理“按下集合”，不再关心电平极性。</p></div></div></div>
-        <div class="callout"><strong>为什么不在 Key_Detect() 里直接返回“短按”？</strong>短按是一个跨越多个采样时刻的事件，需要记住按下起点、稳定时间、释放时间和前一次点击间隔；原始扫描不应该承担这部分状态。</div>
+        <div class="callout"><strong>单值扫描与组合扫描</strong><span class="inline-code">key_read_raw()</span> 返回 0～5 的一个按键编号，保留原始工程的快速读取方式；组合键必须分别读取五个 <span class="inline-code">key_is_pressed()</span>，再组成 bit mask。</div>
+        <div class="misconception"><strong>原始四行读取没有消抖。</strong><p>机械触点会在按下或释放瞬间抖动，所以稳定判断放在 APP 层，硬件层不混入计时和业务。</p></div>
     </div></section>
 
-    <section id="fsm" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第三步：用状态机过滤抖动并测量持续时间</h2><p class="section-lead">一个按键至少要区分“稳定松开、疑似按下、稳定按下、等待双击、长按已报告”等状态。工程中的状态字段正是这些记忆。</p>
-        <div class="register-grid"><div class="register-cell"><strong>stable_pressed</strong><span>当前确认过的稳定状态。</span></div><div class="register-cell"><strong>debounce_count</strong><span>连续采样一致的次数。</span></div><div class="register-cell"><strong>press_ticks</strong><span>按下持续了多少个扫描周期。</span></div><div class="register-cell"><strong>click_gap_ticks</strong><span>第一次点击后等待第二次点击的时间。</span></div></div>
-        <div class="code-container"><div class="code-header"><span>key.c · 状态字段与消抖模型</span><button class="copy-btn" data-target="key-state">复制代码</button></div><pre><code id="key-state">typedef struct
+    <section id="struct" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：用结构体保存按键历史</h2>
+        <p class="section-lead">长按、双击和组合键都需要记忆之前发生过什么，因此每个按键拥有独立的状态结构体。</p>
+        <div class="code-container"><div class="code-header"><span>Function/APP_KEY.h · APP_KEY_BUTTON_T</span><button class="copy-btn" data-target="button-struct">复制代码</button></div><pre><code id="button-struct">typedef struct
 {
-    uint8_t  stable_pressed;
-    uint8_t  debounce_count;
-    uint8_t  long_reported;
-    uint8_t  second_press;
-    uint16_t press_ticks;
-    uint16_t click_gap_ticks;
-    uint16_t pending_event;
-} Key_State_t;
-
-static Key_State_t key_state[5];
-
-/* 每次调用代表一个 KEY_SCAN_PERIOD_MS 的时间片。 */
-static void Key_UpdateOne(Key_State_t *state, uint8_t raw_pressed)
+    uint8_t key_id;
+    uint8_t key_mask;
+    uint8_t raw_pressed;
+    uint8_t stable_pressed;
+    uint8_t sample_count;
+    uint8_t click_count;
+    uint8_t long_reported;
+    uint8_t combo_active;
+    uint32_t raw_change_ms;
+    uint32_t press_start_ms;
+    uint32_t last_release_ms;
+} APP_KEY_BUTTON_T;</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>Function/APP_KEY.h · 事件结构体</span><button class="copy-btn" data-target="event-struct">复制代码</button></div><pre><code id="event-struct">typedef enum
 {
-    if (raw_pressed != state-&gt;stable_pressed)
-    {
-        if (++state-&gt;debounce_count &gt;= KEY_DEBOUNCE_MS / KEY_SCAN_PERIOD_MS)
-        {
-            state-&gt;stable_pressed = raw_pressed;
-            state-&gt;debounce_count = 0U;
-            /* 在稳定边沿处生成按下/释放事件 */
-        }
-    }
-    else
-    {
-        state-&gt;debounce_count = 0U;
-    }
-}</code></pre></div>
-        <div class="formula">稳定采样次数 = 消抖时间 ÷ 扫描周期 = 30 ms ÷ 10 ms = 3 次</div>
-        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="debounce">消抖</button><button class="tab-btn" data-tab="long">长按</button><button class="tab-btn" data-tab="double">双击</button></div><div id="debounce" class="tab-content active"><p>只有连续多次采样都与稳定状态不同，才确认发生边沿。一次抖动通常不会持续满 30 ms，因此不会被当成真实按键。</p></div><div id="long" class="tab-content"><p>按下稳定后累加 <span class="inline-code">press_ticks</span>。达到 1000 ms 且 <span class="inline-code">long_reported == 0</span> 时只报告一次长按事件，避免每个扫描周期重复触发。</p></div><div id="double" class="tab-content"><p>第一次释放后进入等待窗口。若 350 ms 内再次确认按下，则组合成双击；窗口超时则把第一次点击结算为单击。</p></div></div>
+    APP_KEY_EVENT_NONE = 0U,
+    APP_KEY_EVENT_PRESS,
+    APP_KEY_EVENT_RELEASE,
+    APP_KEY_EVENT_CLICK,
+    APP_KEY_EVENT_DOUBLE_CLICK,
+    APP_KEY_EVENT_LONG_PRESS,
+    APP_KEY_EVENT_COMBO
+} APP_KEY_EVENT_TYPE_T;
+
+typedef struct
+{
+    APP_KEY_EVENT_TYPE_T type;
+    uint8_t key_id;
+    uint8_t key_mask;
+    uint8_t click_count;
+} APP_KEY_EVENT_T;</code></pre></div>
+        <div class="table-wrap"><table><thead><tr><th>字段</th><th>用途</th></tr></thead><tbody><tr><td><span class="inline-code">raw_pressed</span></td><td>最近一次 GPIO 原始采样</td></tr><tr><td><span class="inline-code">stable_pressed</span></td><td>消抖后被确认的状态</td></tr><tr><td><span class="inline-code">press_start_ms</span></td><td>计算长按持续时间</td></tr><tr><td><span class="inline-code">click_count</span></td><td>等待单击/双击结算</td></tr><tr><td><span class="inline-code">combo_active</span></td><td>抑制组合动作产生的单键事件</td></tr></tbody></table></div>
     </div></section>
 
-    <section id="event" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第四步：把状态变化锁存成应用事件</h2><p class="section-lead"><span class="inline-code">Key_Stat()</span> 是驱动和应用之间的桥梁：它周期调用检测函数，把一次性的事件放入 <span class="inline-code">Key_Value</span>，应用稍后读取并清零。</p>
-        <div class="code-container"><div class="code-header"><span>key.c · Key_Stat 调用模型</span><button class="copy-btn" data-target="key-stat">复制代码</button></div><pre><code id="key-stat">volatile uint16_t Key_Value;
-
-void Key_Stat(void)
+    <section id="init-struct" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：初始化结构体内容</h2>
+        <p class="section-lead">GPIO 初始化完成后调用 <span class="inline-code">APP_Key_Init()</span>。当前电平作为初始 raw/stable 状态，五个实例按 KEY1～KEY5 顺序建立。</p>
+        <div class="code-container"><div class="code-header"><span>Function/APP_KEY.c · APP_Key_Init()</span><button class="copy-btn" data-target="app-key-init">复制代码</button></div><pre><code id="app-key-init">void APP_Key_Init(void)
 {
-    uint16_t pressed_mask = Key_Detect();
+    uint8_t i;
 
-    for (uint8_t index = 0U; index &lt; 5U; index++)
+    s_app_key_event_head = 0U;
+    s_app_key_event_tail = 0U;
+    s_app_key_event_count = 0U;
+#if APP_KEY_ENABLE_ADVANCED_EVENTS
+    s_app_key_combo_mask = 0U;
+#endif
+
+    for (i = 0U; i &lt; KEY_COUNT; i++)
     {
-        uint8_t raw_pressed = (pressed_mask &amp; (1U &lt;&lt; index)) ? 1U : 0U;
-        Key_UpdateOne(&amp;key_state[index], raw_pressed);
-        /* 根据稳定边沿和持续时间更新 pending_event */
+        APP_KEY_BUTTON_T *button = &amp;s_app_key_buttons[i];
+
+        button-&gt;key_id = (uint8_t)(i + 1U);
+        button-&gt;key_mask = (uint8_t)(1U &lt;&lt; i);
+        button-&gt;raw_pressed = key_is_pressed(button-&gt;key_id);
+        button-&gt;stable_pressed = button-&gt;raw_pressed;
+        button-&gt;sample_count = 0U;
+        button-&gt;click_count = 0U;
+        button-&gt;long_reported = 0U;
+        button-&gt;combo_active = 0U;
+        button-&gt;raw_change_ms = 0U;
+        button-&gt;press_start_ms = 0U;
+        button-&gt;last_release_ms = 0U;
+    }
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>实例 0</h3><p>KEY1 → PE7 → mask 00001B</p></div></div><div class="trace-item"><div><h3>实例 1</h3><p>KEY2 → PE8 → mask 00010B</p></div></div><div class="trace-item"><div><h3>实例 2</h3><p>KEY3 → PE9 → mask 00100B</p></div></div><div class="trace-item"><div><h3>实例 3</h3><p>KEY4 → PE10 → mask 01000B</p></div></div><div class="trace-item"><div><h3>实例 4</h3><p>KEY5 → PE11 → mask 10000B</p></div></div></div>
+    </div></section>
+
+    <section id="events" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：从稳定状态生成事件</h2>
+        <p class="section-lead">调度器每 10 ms 执行一次 APP。高级模式使用 20 ms 时间消抖，再用结构体中的时间字段识别复杂事件。</p>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">20</div><h3>软件消抖</h3><p>原始状态改变后持续 20 ms，才更新 <span class="inline-code">stable_pressed</span>。</p></article><article class="info-card"><div class="icon">500</div><h3>长按</h3><p>稳定按下达到 500 ms，只发送一次 LONG_PRESS。</p></article><article class="info-card"><div class="icon">300</div><h3>双击</h3><p>第一次释放后等待 300 ms，窗口内第二次完成则发送 DOUBLE_CLICK。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>高级模式状态流</span><button class="copy-btn" data-target="event-flow">复制代码</button></div><pre><code id="event-flow">GPIO 原始电平改变
+        ↓
+记录 raw_change_ms
+        ↓ 持续 APP_KEY_DEBOUNCE_MS=20 ms
+更新 stable_pressed
+        ↓
+PRESS / RELEASE
+        ↓
+根据 press_start_ms、last_release_ms
+生成 CLICK / DOUBLE_CLICK / LONG_PRESS
+        ↓
+多个 stable_pressed 同时有效 → COMBO(key_mask)</code></pre></div>
+        <div class="callout"><strong>组合键规则</strong>稳定按下数量达到 2 个时生成一个 COMBO，<span class="inline-code">key_id=0</span>，<span class="inline-code">key_mask</span> 保存成员，并把成员设为 <span class="inline-code">combo_active</span>，抑制这次动作的单键点击和长按。</div>
+    </div></section>
+
+    <section id="simple" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第七步：不用长按等功能时，只保留计数消抖</h2>
+        <p class="section-lead">将 <span class="inline-code">APP_KEY_ENABLE_ADVANCED_EVENTS</span> 改为 0，只要求连续 3 次采样一致，不调用系统毫秒计数。</p>
+        <div class="code-container"><div class="code-header"><span>APP_KEY_ENABLE_ADVANCED_EVENTS=0 · 简单模式</span><button class="copy-btn" data-target="simple-mode">复制代码</button></div><pre><code id="simple-mode">static void app_key_update_simple_button(APP_KEY_BUTTON_T *button)
+{
+    uint8_t raw_pressed = key_is_pressed(button-&gt;key_id);
+
+    if (raw_pressed != button-&gt;raw_pressed)
+    {
+        button-&gt;raw_pressed = raw_pressed;
+        button-&gt;sample_count = 1U;
+    }
+    else if (button-&gt;sample_count &lt; APP_KEY_DEBOUNCE_SAMPLES)
+    {
+        button-&gt;sample_count++;
     }
 
-    /* 事件只在这里写入，应用层只消费，不直接修改状态机。 */
-    Key_Value |= Key_CollectPendingEvents();
+    if ((button-&gt;sample_count &gt;= APP_KEY_DEBOUNCE_SAMPLES) &amp;&amp;
+        (button-&gt;stable_pressed != raw_pressed))
+    {
+        button-&gt;stable_pressed = raw_pressed;
+        /* 只产生 PRESS 或 RELEASE */
+    }
 }</code></pre></div>
-        <div class="grid grid-3"><article class="info-card"><h3>扫描层</h3><p>以固定周期读 GPIO，维护消抖计数和持续时间。这里不做 OLED 显示或串口打印。</p></article><article class="info-card"><h3>事件层</h3><p>把稳定边沿变成短按、长按、双击等离散事件，并锁存到 <span class="inline-code">Key_Value</span>。</p></article><article class="info-card"><h3>应用层</h3><p>读取事件后执行业务，例如切换页面、改变 DAC 值或发送 UART 命令。</p></article></div>
-        <div class="callout warning"><strong>中断和主循环共享变量</strong><span class="inline-code">Key_Value</span> 使用 <span class="inline-code">volatile</span> 只是告诉编译器它可能被异步修改；多位读写和清零的原子性仍然要结合 MCU 指令宽度和调用上下文确认。</div>
+        <div class="callout warning"><strong>与原始四行示例的区别</strong>原始课件的极简读取明确不消抖；当前简单模式保留同样的 PE7～PE11 读取方式，但增加连续采样确认，适合需要可靠按下/释放的应用。</div>
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第五步：应用层如何消费 Key_Value</h2><p class="section-lead">驱动层只产生事件，应用层决定这个事件要做什么。真实工程在 <span class="inline-code">main.c</span> 中读取 <span class="inline-code">Key_Value</span>，处理后清零，再把结果交给 OLED、LED 或 RS485。</p>
-        <div class="code-container"><div class="code-header"><span>APP/User/main.c · 按键事件应用层</span><button class="copy-btn" data-target="key-main-app">复制代码</button></div><pre><code id="key-main-app">while (1)
+        <h2 class="section-title">第八步：调度器初始化和应用消费事件</h2>
+        <div class="code-container"><div class="code-header"><span>Function/Function.c · 初始化顺序和任务表</span><button class="copy-btn" data-target="key-schedule">复制代码</button></div><pre><code id="key-schedule">static TASK_T Scheduler_Task[] =
 {
-    led_disp(ucLed);
-    UsrFunction();           /* 内部周期调用 Key_Stat() */
-
-    if (Key_Value != 0U)
-    {
-        uint16_t key_event = Key_Value;
-        Key_Value = 0U;      /* 先取出，再清除事件锁存 */
-
-        if (key_event == 1U)
-        {
-            oled_printf(0, 1, "%s", "FACTORY   ");
-        }
-        else if (key_event == 2U)
-        {
-            oled_printf(0, 1, "%s", "NORMAL    ");
-        }
-        else if (key_event == 3U)
-        {
-            RS485_Printf("KEY3 EVENT\r\n");
-        }
-    }
-}</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP/Function/Function.c · 任务注册</span><button class="copy-btn" data-target="key-schedule">复制代码</button></div><pre><code id="key-schedule">static task_t scheduler_task[] =
-{
-    {Key_Stat, KEY_SCAN_PERIOD_MS, 0U},
-    {led_task, 500U,               0U},
-    {End_Task, 5U,                 0U}
+    {APP_Key_Task, 10U, 0U},
+    {APP_LED_Task, 500U, 0U}
 };
 
-void UsrFunction(void)
+void System_Init(void)
 {
-    for (uint8_t i = 0U; i &lt; task_num; i++)
+    systick_config();
+    LED_Init();
+    Key_Init();
+    APP_Key_Init();
+    task_num = sizeof(Scheduler_Task) / sizeof(TASK_T);
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>业务 APP · 读取事件队列</span><button class="copy-btn" data-target="event-consume">复制代码</button></div><pre><code id="event-consume">APP_KEY_EVENT_T event;
+
+while (APP_Key_GetEvent(&amp;event) != 0U)
+{
+    if ((event.type == APP_KEY_EVENT_CLICK) &amp;&amp;
+        (event.key_id == KEY1_ID))
     {
-        uint32_t now_time = get_system_ms();
-        if (now_time &gt;= scheduler_task[i].rate_ms
-                     + scheduler_task[i].last_run)
-        {
-            scheduler_task[i].last_run = now_time;
-            scheduler_task[i].task_func();
-        }
+        /* 例如：切换 LED1 */
+    }
+    else if (event.type == APP_KEY_EVENT_DOUBLE_CLICK)
+    {
+        /* 例如：切换工作模式 */
+    }
+    else if (event.type == APP_KEY_EVENT_COMBO)
+    {
+        /* 通过 event.key_mask 判断组合成员 */
     }
 }</code></pre></div>
-        <div class="grid grid-3"><article class="info-card"><h3>事件不等于动作</h3><p><span class="inline-code">Key_Value</span> 只说明按键发生了什么，OLED 显示、LED 改变和 RS485 发送属于应用动作。</p></article><article class="info-card"><h3>清零要有边界</h3><p>应用层取出事件后清零，驱动层继续负责下一次扫描。不要让任务内部把事件消费掉却不告诉主循环。</p></article><article class="info-card"><h3>多模块复用</h3><p>同一个 KEY 事件可以同时改变页面、更新 LED 和发送日志，但每个动作都应由应用层明确组织。</p></article></div>
+        <div class="callout success"><strong>事件和动作分离</strong>KEY APP 只报告“发生了什么”；LED、OLED、UART 等模块的动作由各自的 APP 文件决定。</div>
     </div></section>
 
-    <section id="exti" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第五步：扫描与外部中断不是互相替代</h2><p class="section-lead">工程还提供 <span class="inline-code">Key6_ExtiInit()</span>，用于特殊按键的外部中断路径。中断适合快速响应边沿，但复杂的消抖和多击事件仍然需要时间基准。</p>
-        <div class="table-wrap"><table><thead><tr><th>方案</th><th>硬件入口</th><th>优势</th><th>风险</th><th>适合场景</th></tr></thead><tbody><tr><td>周期扫描</td><td>主循环/任务定期读取 GPIO</td><td>时间行为可预测，消抖和长按自然</td><td>响应延迟约一个扫描周期</td><td>普通按键、多击、菜单输入</td></tr><tr><td>EXTI</td><td>边沿触发中断</td><td>响应快，CPU 不必一直查询</td><td>抖动会产生多次中断，ISR 不能做重业务</td><td>唤醒、紧急输入、低功耗场景</td></tr><tr><td>混合</td><td>中断记录起点，任务完成确认</td><td>兼顾响应和复杂事件</td><td>状态同步更复杂</td><td>需要快速唤醒又要长按识别</td></tr></tbody></table></div>
-        <div class="code-container"><div class="code-header"><span>key.c · EXTI 初始化职责示意</span><button class="copy-btn" data-target="key-exti">复制代码</button></div><pre><code id="key-exti">void Key6_ExtiInit(void)
-{
-    /* 配置对应 GPIO 为输入并建立 EXTI 线路 */
-    /* 选择下降沿触发：低电平代表按下 */
-    /* NVIC 只负责把事件送进 ISR，ISR 记录标志即可 */
-    Key6_Exti_Flag = 0U;
-}
-
-/* 中断里不做显示、串口打印或复杂消抖。 */</code></pre></div>
+    <section id="compare" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第九步：和 Easy_Button/ebtn 思路对照</h2>
+        <p class="section-lead">原始课件使用 ebtn 展示按键实例、参数、回调和组合键；当前工程不依赖 ebtn，而是把这些概念展开成项目自己的结构体。</p>
+        <div class="table-wrap"><table><thead><tr><th>原始课件概念</th><th>当前工程实现</th></tr></thead><tbody><tr><td>按键实例</td><td><span class="inline-code">APP_KEY_BUTTON_T</span></td></tr><tr><td>时间参数</td><td><span class="inline-code">APP_KEY_DEBOUNCE_MS</span> 等宏</td></tr><tr><td>事件通知</td><td><span class="inline-code">APP_KEY_EVENT_T</span> 事件队列</td></tr><tr><td>组合键</td><td><span class="inline-code">key_mask</span> 与 <span class="inline-code">combo_active</span></td></tr><tr><td>周期处理</td><td><span class="inline-code">APP_Key_Task()</span></td></tr></tbody></table></div>
     </div></section>
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
-        <div class="debug-list"><div class="debug-item"><strong>按键一直按下</strong><span>检查 PE7～PE11 是否开启上拉、按键是否把输入接地、低有效判断是否写反。</span></div><div class="debug-item"><strong>一次按下触发多次</strong><span>确认扫描周期、消抖计数和事件消费后清零逻辑，不能只在应用层加延时。</span></div><div class="debug-item"><strong>长按重复刷屏</strong><span>检查 <span class="inline-code">long_reported</span> 是否在一次按下周期内锁存。</span></div><div class="debug-item"><strong>双击变成单击</strong><span>检查释放后等待窗口是否足够，以及第二次按下是否经过稳定确认。</span></div></div>
-        <div class="exercise-board" style="margin-top:20px"><h3>实验：做一个按键控制的 LED 状态机</h3><ol><li>每 10 ms 调用一次 <span class="inline-code">Key_Stat()</span>。</li><li>短按 KEY1 切换 <span class="inline-code">ucLed[0]</span>。</li><li>长按 KEY1 让六个 LED 全部闪烁。</li><li>用串口输出事件类型，验证一次物理动作只生成一次逻辑事件。</li></ol></div>
-        <div class="quiz"><h3>自测：KEY_SCAN_PERIOD_MS 改成 20 ms 后，消抖计数应如何处理？</h3><button class="quiz-option">A. 仍然固定比较 3 次</button><button class="quiz-option">B. 重新依据 KEY_DEBOUNCE_MS / KEY_SCAN_PERIOD_MS 计算</button><button class="quiz-option">C. 直接取消消抖</button><div class="quiz-answer">答案：B。消抖时间是物理时间，扫描周期改变后，达到同样时间所需的采样次数也必须改变。</div></div>
-        <div class="callout success"><strong>本课完成标准</strong>能够画出 PE 输入到 <span class="inline-code">Key_Value</span> 的数据链，解释消抖、长按和双击的状态字段，并说明为什么 EXTI 中断里不能直接完成复杂业务。</div>
+        <div class="debug-list"><div class="debug-item"><strong>按键一直按下</strong><span>检查 PE7～PE11 是否开启上拉，以及低电平有效判断是否写反。</span></div><div class="debug-item"><strong>按错了引脚</strong><span>确认 KEY1～KEY5 分别是 PE7～PE11；PA0 是独立 Key6 唤醒输入。</span></div><div class="debug-item"><strong>一次按下多次触发</strong><span>检查 APP 是否每 10 ms 调用，以及稳定状态是否经过 20 ms 消抖。</span></div><div class="debug-item"><strong>组合键被拆成单键</strong><span>确认 APP 使用五个 <span class="inline-code">key_is_pressed()</span> 计算稳定掩码，而不是只读取 <span class="inline-code">key_read_raw()</span>。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：从引脚到事件</h3><ol><li>验证 PE7～PE11 的输入上拉和低电平按下。</li><li>初始化五个 <span class="inline-code">APP_KEY_BUTTON_T</span> 实例，核对 ID、mask 和初始状态。</li><li>每 10 ms 调用 <span class="inline-code">APP_Key_Task()</span>，观察 PRESS/RELEASE。</li><li>高级模式验证单击、双击、500 ms 长按和组合键；简单模式只验证消抖后的按下/释放。</li></ol></div>
+        <div class="quiz"><h3>自测：为什么组合键不能使用 key_read_raw()？</h3><button class="quiz-option">A. 它只返回一个按键编号，无法保存多个同时按下的成员</button><button class="quiz-option">B. 它只能读取 PE11</button><button class="quiz-option">C. 它会自动识别长按</button><div class="quiz-answer">答案：A。组合键需要分别读取五个按键，再通过 bit mask 表示同时按下的集合。</div></div>
     </div></section>
 </main>
-<footer class="footer">嵌入式开发08 · KEY 与 Easy_Button 思路 · 教学示例依据 081501/APP/Driver/KEY 整理</footer>
+<footer class="footer">嵌入式开发08 · KEY 与 Easy_Button 思路 · 已同步 081501 原始 PE7～PE11 与 APP_V1 当前实现</footer>
 <script src="../../00_课程总览/HTML/assets/courseware.js"></script>
 </body>
 </html>

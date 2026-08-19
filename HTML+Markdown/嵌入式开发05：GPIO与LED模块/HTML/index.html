@@ -11,134 +11,187 @@
 <div class="progress-bar"></div>
 <header class="site-header"><div class="header-content">
     <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
-    <h1 class="title">GPIO 与 LED：第一个可见的输出</h1>
-    <p class="subtitle">从端口时钟到引脚电平，再到驱动和任务调用</p>
-    <div class="course-meta"><span class="pill">GPIOD</span><span class="pill">PD10～PD15</span><span class="pill">推挽输出</span><span class="pill">LED_Init / led_disp</span></div>
+    <h1 class="title">GPIO 与 LED：从硬件初始化到 APP 任务</h1>
+    <p class="subtitle">按当前 APP_V1 工程，从 GPIOD 时钟、PD10～PD15 到 500 ms 心跳逐层完成</p>
+    <div class="course-meta"><span class="pill">GPIOD</span><span class="pill">PD10～PD15</span><span class="pill">LED_Init</span><span class="pill">APP_LED_Task</span></div>
 </div></header>
-<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#electric">电气模型</a></li><li><a href="#register">GPIO 底层</a></li><li><a href="#driver">驱动封装</a></li><li><a href="#app">应用调用</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#layers">分层调用链</a></li><li><a href="#header">硬件接口</a></li><li><a href="#init">底层初始化</a></li><li><a href="#display">输出映射</a></li><li><a href="#app">APP 应用</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
 <main>
     <section id="goal" class="section" data-reveal><div class="hero-card">
-        <p class="eyebrow">主线第 01 课 · 从一个电平开始</p>
-        <h2>LED 会亮，不代表你已经理解 GPIO；我们要把“亮”拆成时钟、模式、输出数据和调用链。</h2>
-        <p>本课参考 <span class="inline-code">081501/APP/Driver/LED/LED.h</span> 与 <span class="inline-code">LED.c</span>。示例保留 <span class="inline-code">LED_Init()</span>、<span class="inline-code">led_disp()</span>、<span class="inline-code">led_task()</span> 和 <span class="inline-code">ucLed[6]</span>，但代码按课堂阅读顺序重新编写。</p>
+        <p class="eyebrow">当前工程同步版 · 从底层开始</p>
+        <h2>LED 不是“改一个变量就会亮”，而是一条从应用状态到 GPIO 电平的完整链路。</h2>
+        <p>本课件与 <span class="inline-code">APP_V1</span> 当前代码同步。硬件初始化放在 <span class="inline-code">HardWare/LED/LED.c</span>，用户运行函数放在 <span class="inline-code">Function/APP_LED.c</span>，调度器只负责注册和周期调用。</p>
     </div></section>
 
-    <section id="from-zero" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">从零理解：程序为什么能让一只 LED 发光</h2>
-        <p class="section-lead">如果你第一次接触单片机，可以先不要把 GPIO 想成“一个神秘的函数”。它更像一座由软件控制的房子：RCU 是总电闸，GPIO 端口是房间，某一个引脚是房间里的电源开关，<span class="inline-code">ucLed[0]</span> 则是应用层写在纸条上的“我希望第一盏灯亮”。纸条本身不会产生电流，只有当驱动函数把纸条内容翻译成 GPIO 输出电平时，电路才真的发生变化。</p>
-        <div class="analogy-card"><strong>生活中的对应关系：开灯不是一个动作，而是一条链</strong><p>在房间里按下开关前，配电箱必须通电；开关必须接到正确的灯线上；灯泡和电源之间必须形成闭合回路。单片机也一样：先开端口时钟，再把引脚设置成输出，再把输出寄存器写成高或低，最后电流经过电阻和 LED 回到电源。任何一环断开，最终看到的都是“灯不亮”，但原因完全不同。</p></div>
-        <h3>1. 从“想亮”到“真的亮”要经过五层</h3>
-        <div class="cause-chain"><div><strong>第 1 层：业务意图</strong>——应用决定状态，例如 <span class="inline-code">ucLed[0] = 1</span>，它只表示“第一盏灯应该处于有效状态”。</div><div><strong>第 2 层：显示接口</strong>——<span class="inline-code">led_disp(ucLed)</span> 读取数组，把六个逻辑位置对应到六个物理引脚。</div><div><strong>第 3 层：GPIO 外设</strong>——GD32 的 GPIO 输出数据寄存器保存电平，输出级按照配置把它驱动到引脚。</div><div><strong>第 4 层：板级电路</strong>——PD10～PD15 连接到电阻、LED 和电源。软件只能控制引脚，不能替代原理图。</div><div><strong>第 5 层：人的视觉</strong>——电流使 LED 发光，眼睛把这个连续的电气变化看成“亮”或“灭”。</div></div>
-        <h3>2. 为什么一定要先开时钟</h3>
-        <p>许多初学者看到 <span class="inline-code">rcu_periph_clock_enable(RCU_GPIOD)</span> 会问：“我只是要改几个引脚，为什么还要开时钟？”原因是 MCU 为了省电，会给没有使用的外设关闭时钟。时钟可以理解为外设内部的“工作节拍”和“通行证”：没有节拍，GPIO 内部的寄存器和状态机就不能正常响应；没有通行证，CPU 写入的配置也不能可靠地到达 GPIO 电路。因此，开启时钟不是形式上的固定模板，而是在告诉芯片：“接下来我要使用 GPIOD，请让它开始工作。”</p>
-        <h3>3. 高低电平不是“亮灭”的同义词</h3>
-        <p>在软件里，<span class="inline-code">SET</span> 和 <span class="inline-code">RESET</span> 通常代表输出高电平和低电平；在硬件里，LED 是否点亮取决于电流方向。有些开发板把 LED 接在电源和 GPIO 之间，GPIO 输出低电平时吸收电流，LED 反而点亮，这就是“低电平有效”。所以学习 GPIO 时要把两个问题分开：第一，程序到底输出了什么电平；第二，电路在这个电平下是否形成了电流。这样排查“逻辑反了”时，就不会把软件函数和硬件接法混成一个问题。</p>
-        <div class="term-grid"><div class="term-card"><strong>GPIO</strong><span>通用输入输出外设，负责把芯片内部的数字状态连接到外部引脚。</span></div><div class="term-card"><strong>输出锁存</strong><span>保存“下一刻要输出的 0 或 1”。写入它不等于立刻让 LED 亮，仍要经过输出模式和板级电路。</span></div><div class="term-card"><strong>推挽输出</strong><span>既能主动拉高，也能主动拉低，适合直接驱动普通数字电平和 LED 控制线。</span></div></div>
-        <div class="misconception"><strong>常见误解：把变量改成 1，灯就应该自动亮。</strong><p><span class="inline-code">ucLed[0]</span> 是 RAM 中的一个字节，不会自动同步到 GPIO。必须有 <span class="inline-code">led_disp()</span> 这样的“提交动作”把变量内容写到 PD10 对应的输出数据位；这正是应用状态和硬件状态之间的边界。</p></div>
+    <section id="layers" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">0. 先看分层：一盏灯经过哪些文件</h2>
+        <p class="section-lead">先看调用链，再逐个实现文件。这样可以避免把 GPIO 初始化、硬件映射和业务闪烁全部堆进一个函数。</p>
+        <div class="trace">
+            <div class="trace-item"><div><h3>硬件接口</h3><p><span class="inline-code">HardWare/LED/LED.h</span> 定义 GPIOD、PD10～PD15、<span class="inline-code">ucLed[]</span> 和公开函数。</p></div></div>
+            <div class="trace-item"><div><h3>硬件初始化</h3><p><span class="inline-code">HardWare/LED/LED.c</span> 的 <span class="inline-code">LED_Init()</span> 开时钟、配模式、设安全初值。</p></div></div>
+            <div class="trace-item"><div><h3>硬件输出</h3><p><span class="inline-code">led_disp()</span> 把六个逻辑状态映射到六个物理 GPIO 引脚。</p></div></div>
+            <div class="trace-item"><div><h3>APP 运行</h3><p><span class="inline-code">Function/APP_LED.c</span> 的 <span class="inline-code">APP_LED_Task()</span> 修改状态并提交显示。</p></div></div>
+            <div class="trace-item"><div><h3>调度执行</h3><p><span class="inline-code">Function.c</span> 每 500 ms 调用一次 APP 任务，<span class="inline-code">main()</span> 只运行调度器。</p></div></div>
+        </div>
+        <div class="callout success"><strong>核心边界</strong>硬件层回答“怎样控制 LED”；APP 层回答“什么时候、为什么改变 LED”。</div>
     </div></section>
 
-    <section id="electric" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第一步：LED 其实是一个电流回路</h2><p class="section-lead">GPIO 输出高低电平只是电路的一部分。真正让 LED 发光的是 GPIO、限流电阻、LED 和电源之间形成了电流路径。</p>
-        <div class="signal-strip"><div><strong>MCU GPIO</strong><span>PD10～PD15</span></div><div><strong>输出驱动</strong><span>推挽 / 50 MHz</span></div><div><strong>限流电阻</strong><span>保护 LED</span></div><div><strong>LED</strong><span>正向导通</span></div><div><strong>GND / VCC</strong><span>回路闭合</span></div></div>
-        <div class="grid grid-3"><article class="info-card"><div class="icon">H</div><h3>高电平输出</h3><p>GPIO 输出 <span class="inline-code">SET</span> 时，若 LED 是高电平点亮，电流从 MCU 引脚流向 LED；若板级电路为低电平点亮，现象会相反。</p></article><article class="info-card"><div class="icon">L</div><h3>低电平输出</h3><p>调用 <span class="inline-code">gpio_bit_reset()</span> 会把输出锁存器写成低电平，但“低电平是否代表亮”取决于 LED 的接法。</p></article><article class="info-card"><div class="icon">Ω</div><h3>限流不能省</h3><p>LED 需要限流电阻。GPIO 不是理想电压源，过大的电流会损坏 LED 或超过芯片引脚的额定能力。</p></article></div>
-        <div class="formula">LED 电流 ≈（GPIO 输出电压 − LED 正向压降）÷ 限流电阻</div>
-        <div class="callout warning"><strong>先确认板级电平逻辑</strong>如果下载程序后“设置 1 反而熄灭”，不要立即改驱动函数。先查看原理图，判断 LED 是高电平有效还是低电平有效，再决定是否在应用层做逻辑反相。</div>
-    </div></section>
+    <section id="header" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：先写 LED.h 硬件接口</h2>
+        <p class="section-lead">把端口和引脚集中定义，后面的初始化和输出函数都使用这些宏，应用层不重复书写硬件细节。</p>
+        <div class="table-wrap"><table><thead><tr><th>逻辑 LED</th><th>物理引脚</th><th>逻辑状态</th></tr></thead><tbody>
+            <tr><td>LED1</td><td>PD10</td><td><span class="inline-code">ucLed[0]</span></td></tr>
+            <tr><td>LED2</td><td>PD11</td><td><span class="inline-code">ucLed[1]</span></td></tr>
+            <tr><td>LED3</td><td>PD12</td><td><span class="inline-code">ucLed[2]</span></td></tr>
+            <tr><td>LED4</td><td>PD13</td><td><span class="inline-code">ucLed[3]</span></td></tr>
+            <tr><td>LED5</td><td>PD14</td><td><span class="inline-code">ucLed[4]</span></td></tr>
+            <tr><td>LED6</td><td>PD15</td><td><span class="inline-code">ucLed[5]</span></td></tr>
+        </tbody></table></div>
+        <div class="code-container"><div class="code-header"><span>HardWare/LED/LED.h</span><button class="copy-btn" data-target="led-header">复制代码</button></div><pre><code id="led-header">#ifndef __LED_H
+#define __LED_H
 
-    <section id="register" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第二步：GPIO 初始化到底做了什么</h2><p class="section-lead">GD32 标准外设库把寄存器配置封装成函数，但每个调用仍然对应一组硬件状态：端口时钟、模式、上下拉、输出类型和速度。</p>
-        <div class="register-grid"><div class="register-cell"><strong>RCU_GPIOD</strong><span>给 GPIOD 外设提供时钟，时钟没开时写 GPIO 配置没有意义。</span></div><div class="register-cell"><strong>GPIO_MODE_OUTPUT</strong><span>选择输出模式，让引脚由 GPIO 输出数据寄存器驱动。</span></div><div class="register-cell"><strong>GPIO_PUPD_NONE</strong><span>关闭内部上下拉，输出场景下由外部负载决定电平关系。</span></div><div class="register-cell"><strong>GPIO_OTYPE_PP</strong><span>推挽输出，可以主动拉高和主动拉低。</span></div></div>
-        <div class="code-container"><div class="code-header"><span>APP/Driver/LED/LED.c · 初始化教学重写</span><button class="copy-btn" data-target="led-init">复制代码</button></div><pre><code id="led-init">void LED_Init(void)
-{
-    /* 1. 先让 GPIOD 外设获得工作时钟 */
-    rcu_periph_clock_enable(RCU_GPIOD);
+#include "HeaderFiles.h"
 
-    /* 2. PD10～PD15 配置为普通推挽输出 */
-    gpio_mode_set(GPIOD, GPIO_MODE_OUTPUT,
-                  GPIO_PUPD_NONE,
-                  GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 |
-                  GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15);
+#define LED_COUNT     6U
+#define LED_GPIO_PORT GPIOD
+#define LED_GPIO_PINS (GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 | \
+                       GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15)
 
-    /* 3. 设置输出驱动速度，然后给出安全初值 */
-    gpio_output_options_set(GPIOD, GPIO_OTYPE_PP,
-                            GPIO_OSPEED_50MHZ,
-                            GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 |
-                            GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15);
-    gpio_bit_reset(GPIOD, GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 |
-                   GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15);
-}</code></pre></div>
-        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="clock">为什么先开时钟</button><button class="tab-btn" data-tab="mode">模式与类型</button><button class="tab-btn" data-tab="safe">为什么先写安全初值</button></div><div id="clock" class="tab-content active"><p>外设时钟门控关闭时，GPIO 可能处于复位状态，配置寄存器不会按预期工作。初始化顺序应先开 RCU，再配置 GPIO。</p></div><div id="mode" class="tab-content"><p><span class="inline-code">GPIO_MODE_OUTPUT</span> 决定“引脚由 GPIO 驱动”，<span class="inline-code">GPIO_OTYPE_PP</span> 决定输出级能否主动拉高和拉低；两者不是一个概念。</p></div><div id="safe" class="tab-content"><p>初始化时先把所有 LED 写成确定状态，可以避免复位后短暂闪烁，也能让系统上电状态可预测。</p></div></div>
-    </div></section>
-
-    <section id="driver" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第三步：把六个引脚封装成一个显示接口</h2><p class="section-lead">应用层不应该每次点亮 LED 都重新写六组 GPIO。驱动层用数组保存逻辑状态，再统一输出到物理引脚。</p>
-        <div class="code-container"><div class="code-header"><span>APP/Driver/LED/LED.h · 原定义名</span><button class="copy-btn" data-target="led-api">复制代码</button></div><pre><code id="led-api">extern uint8_t ucLed[6];
+extern uint8_t ucLed[LED_COUNT];
 
 void LED_Init(void);
-void led_disp(uint8_t *ucLed);
-void led_task(void);</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP/Driver/LED/LED.c · 状态到引脚的映射</span><button class="copy-btn" data-target="led-disp">复制代码</button></div><pre><code id="led-disp">uint8_t ucLed[6] = {0, 0, 0, 0, 0, 0};
+void led_disp(uint8_t *led_state);
 
-void led_disp(uint8_t *ucLed)
+#endif</code></pre></div>
+        <div class="callout"><strong>为什么使用 extern？</strong><span class="inline-code">ucLed[]</span> 在 <span class="inline-code">LED.c</span> 中真正分配存储空间，头文件只告诉其他文件“这个数组存在”。</div>
+    </div></section>
+
+    <section id="init" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：完成 LED_Init() 底层初始化</h2>
+        <p class="section-lead">初始化顺序固定为：时钟 → GPIO 模式 → 输出类型和速度 → 安全初值。每一行都对应一个硬件状态。</p>
+        <div class="code-container"><div class="code-header"><span>HardWare/LED/LED.c · LED_Init()</span><button class="copy-btn" data-target="led-init">复制代码</button></div><pre><code id="led-init">#include "LED.h"
+
+uint8_t ucLed[LED_COUNT] = {0U, 0U, 0U, 0U, 0U, 0U};
+
+void LED_Init(void)
 {
-    if (ucLed == 0)
+    /* 1. 开启 GPIOD 外设时钟 */
+    rcu_periph_clock_enable(RCU_GPIOD);
+
+    /* 2. PD10～PD15 配置为普通输出，关闭上下拉 */
+    gpio_mode_set(LED_GPIO_PORT,
+                  GPIO_MODE_OUTPUT,
+                  GPIO_PUPD_NONE,
+                  LED_GPIO_PINS);
+
+    /* 3. 配置推挽输出和输出速度 */
+    gpio_output_options_set(LED_GPIO_PORT,
+                            GPIO_OTYPE_PP,
+                            GPIO_OSPEED_50MHZ,
+                            LED_GPIO_PINS);
+
+    /* 4. 所有 LED 设置为确定的上电初值 */
+    gpio_bit_reset(LED_GPIO_PORT, LED_GPIO_PINS);
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">01</div><h3>RCU_GPIOD</h3><p>开启 GPIOD 工作时钟。没有外设时钟，GPIO 配置不能可靠生效。</p></article><article class="info-card"><div class="icon">02</div><h3>GPIO_MODE_OUTPUT</h3><p>选择普通输出模式，让 GPIO 输出数据寄存器驱动引脚。</p></article><article class="info-card"><div class="icon">03</div><h3>GPIO_OTYPE_PP</h3><p>选择推挽输出，可以主动拉高或拉低；速度不是闪烁周期。</p></article></div>
+        <div class="callout warning"><strong>关于 RESET 和亮灭</strong><span class="inline-code">gpio_bit_reset()</span> 写的是低电平，不天然等于“灭”。最终亮灭取决于 LED 的板级接法，调试时先看原理图。</div>
+    </div></section>
+
+    <section id="display" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：用 led_disp() 完成逻辑到物理的映射</h2>
+        <p class="section-lead">应用层只改变 <span class="inline-code">ucLed[]</span>，真正写 GPIO 的动作集中在这个硬件函数里。</p>
+        <div class="code-container"><div class="code-header"><span>HardWare/LED/LED.c · led_disp()</span><button class="copy-btn" data-target="led-display">复制代码</button></div><pre><code id="led-display">void led_disp(uint8_t *led_state)
+{
+    if (led_state == 0)
     {
-        return;                         /* 防止空指针访问 */
+        return;
     }
 
-    gpio_bit_write(GPIOD, GPIO_PIN_10, ucLed[0] ? SET : RESET);
-    gpio_bit_write(GPIOD, GPIO_PIN_11, ucLed[1] ? SET : RESET);
-    gpio_bit_write(GPIOD, GPIO_PIN_12, ucLed[2] ? SET : RESET);
-    gpio_bit_write(GPIOD, GPIO_PIN_13, ucLed[3] ? SET : RESET);
-    gpio_bit_write(GPIOD, GPIO_PIN_14, ucLed[4] ? SET : RESET);
-    gpio_bit_write(GPIOD, GPIO_PIN_15, ucLed[5] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_10,
+                   led_state[0] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_11,
+                   led_state[1] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_12,
+                   led_state[2] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_13,
+                   led_state[3] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_14,
+                   led_state[4] ? SET : RESET);
+    gpio_bit_write(LED_GPIO_PORT, GPIO_PIN_15,
+                   led_state[5] ? SET : RESET);
 }</code></pre></div>
-        <div class="source-map"><span>LED.h：公开接口</span><span>LED.c：物理引脚映射</span><span>Function：修改 ucLed</span><span>main：持续调用 led_disp</span></div>
-        <div class="callout"><strong>驱动边界</strong><span class="inline-code">ucLed[0]</span> 表示“第 1 个逻辑灯的状态”，而 <span class="inline-code">GPIO_PIN_10</span> 表示“第 1 个物理引脚”。把二者分开，未来更换引脚时只改驱动映射。</div>
+        <div class="signal-strip"><div><strong>ucLed[0]</strong><span>应用逻辑状态</span></div><div><strong>led_disp()</strong><span>硬件提交接口</span></div><div><strong>GPIO_PIN_10</strong><span>物理输出位</span></div><div><strong>PD10</strong><span>开发板引脚</span></div><div><strong>LED1</strong><span>可见结果</span></div></div>
+        <div class="misconception"><strong>不要让 APP 直接操作 GPIO。</strong><p>如果以后 LED 引脚从 PD10 改到其他端口，只修改硬件映射即可；应用仍然使用 <span class="inline-code">ucLed[0]</span>。</p></div>
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第四步：从应用变量到实际亮灯</h2><p class="section-lead">LED 驱动只提供能力，真正的闪烁需要一个持续运行的节奏。它可以来自 SysTick 任务、裸机调度器或测试代码。</p>
-        <div class="trace"><div class="trace-item"><div><h3>系统初始化</h3><p><span class="inline-code">System_Init()</span> 调用 <span class="inline-code">LED_Init()</span>，完成时钟、模式和安全初值设置。</p></div></div><div class="trace-item"><div><h3>业务改变状态</h3><p>应用把 <span class="inline-code">ucLed[0]</span> 置 1 或置 0，表达“希望灯亮/灭”，不直接碰寄存器。</p></div></div><div class="trace-item"><div><h3>显示函数提交状态</h3><p><span class="inline-code">led_disp(ucLed)</span> 把六个逻辑位写入六个 GPIO 输出数据位。</p></div></div><div class="trace-item"><div><h3>任务控制时间</h3><p>若要闪烁，就用周期任务改变状态；不要在驱动函数里加入长延时，否则会阻塞其他外设。</p></div></div></div>
-        <div class="code-container"><div class="code-header"><span>Function.c · 周期任务示意</span><button class="copy-btn" data-target="led-task">复制代码</button></div><pre><code id="led-task">void led_task(void)
+        <h2 class="section-title">第四步：从 APP_LED.h 到 APP_LED_Task()</h2>
+        <p class="section-lead">应用层文件以 <span class="inline-code">APP_</span> 开头，只保存用户运行函数，不放 GPIO 初始化代码。</p>
+        <div class="code-container"><div class="code-header"><span>Function/APP_LED.h</span><button class="copy-btn" data-target="app-led-header">复制代码</button></div><pre><code id="app-led-header">#ifndef __APP_LED_H
+#define __APP_LED_H
+
+#include "LED.h"
+
+void APP_LED_Task(void);
+
+#endif</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>Function/APP_LED.c</span><button class="copy-btn" data-target="app-led-task">复制代码</button></div><pre><code id="app-led-task">#include "APP_LED.h"
+
+void APP_LED_Task(void)
 {
     static uint8_t phase = 0U;
 
     phase = (uint8_t)!phase;
     ucLed[0] = phase;
     led_disp(ucLed);
-}
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>改变状态</h3><p><span class="inline-code">phase</span> 在 0 和 1 之间切换，表达 LED1 的下一状态。</p></div></div><div class="trace-item"><div><h3>提交状态</h3><p><span class="inline-code">led_disp(ucLed)</span> 把应用状态转换成 PD10～PD15 的 GPIO 输出。</p></div></div><div class="trace-item"><div><h3>不阻塞</h3><p>APP 中没有长延时，按键扫描和其他任务可以继续获得 CPU 时间。</p></div></div></div>
+    </div></section>
 
-/* 调度器每 500 ms 调用一次 led_task()，而不是在这里 delay。 */</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP/Function/APP_Led.c · 应用层任务</span><button class="copy-btn" data-target="led-app">复制代码</button></div><pre><code id="led-app">void led_task(void)
+    <section id="schedule" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：在 Function.c 中注册运行周期</h2>
+        <p class="section-lead">调度器使用 1 ms SysTick 计数判断任务到期。LED 的 500 ms 是任务周期，不是 GPIO 的输出速度。</p>
+        <div class="code-container"><div class="code-header"><span>Function/Function.c · 初始化和任务表</span><button class="copy-btn" data-target="scheduler">复制代码</button></div><pre><code id="scheduler">typedef struct
 {
-    /* 业务层决定哪个灯表达什么状态 */
-    ucLed[5] = 0U;
-    led_disp(ucLed);          /* 驱动层统一提交到 PD10～PD15 */
-}
+    void (*task_func)(void);
+    uint32_t rate_ms;
+    uint32_t last_run;
+} TASK_T;
 
-/* Function.c 可以按周期注册 led_task()；main.c 持续调用 UsrFunction()。 */</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP/User/main.c · 应用运行骨架</span><button class="copy-btn" data-target="led-main">复制代码</button></div><pre><code id="led-main">int main(void)
+static TASK_T Scheduler_Task[] =
+{
+    {APP_Key_Task, 10U, 0U},
+    {APP_LED_Task, 500U, 0U}
+};
+
+void System_Init(void)
+{
+    systick_config();
+    LED_Init();
+    Key_Init();
+    APP_Key_Init();
+
+    task_num = sizeof(Scheduler_Task) / sizeof(TASK_T);
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>User/main.c · 运行入口</span><button class="copy-btn" data-target="main-loop">复制代码</button></div><pre><code id="main-loop">int main(void)
 {
     System_Init();
+
     while (1)
     {
-        led_disp(ucLed);       /* 物理输出提交 */
-        UsrFunction();         /* 周期任务改变 ucLed */
+        UsrFunction();
     }
 }</code></pre></div>
-        <div class="callout warning"><strong>不要把 delay 当成闪烁任务</strong>阻塞式延时会让按键扫描、串口接收和采样任务失去运行机会。本课先建立“改变状态”和“决定时间”分离的习惯，后续 KEY/UART/ADDA 都会继续使用。</div>
     </div></section>
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
-        <div class="debug-list"><div class="debug-item"><strong>完全不亮</strong><span>检查 GPIOD 时钟、PD10～PD15 是否与原理图一致、LED_Init 是否被调用、工程是否加入 LED.c。</span></div><div class="debug-item"><strong>逻辑相反</strong><span>检查 LED 是高电平有效还是低电平有效，不要先怀疑 gpio_bit_write 本身。</span></div><div class="debug-item"><strong>上电闪一下</strong><span>检查初始化前后的默认电平，以及是否在配置模式后及时写入安全初值。</span></div><div class="debug-item"><strong>其他任务卡顿</strong><span>搜索 LED 任务中是否存在 delay 或长循环，确认显示函数只做寄存器写入。</span></div></div>
-        <div class="exercise-board" style="margin-top:20px"><h3>实验：完成一个可解释的 LED 心跳</h3><ol><li>确认 PD10～PD15 的电路连接和有效电平。</li><li>调用 <span class="inline-code">LED_Init()</span>，观察上电默认状态。</li><li>每 500 ms 翻转 <span class="inline-code">ucLed[0]</span>，调用 <span class="inline-code">led_disp()</span>。</li><li>说明“时钟、GPIO 配置、逻辑数组、物理引脚、任务周期”五者的关系。</li></ol></div>
-        <div class="quiz"><h3>自测：哪一项最可能导致 GPIO 配置完全不生效？</h3><button class="quiz-option">A. 忘记开启 RCU_GPIOD 外设时钟</button><button class="quiz-option">B. 把 ucLed[0] 初始化为 0</button><button class="quiz-option">C. 使用了一个 500 ms 的任务周期</button><div class="quiz-answer">答案：A。GPIO 外设没有时钟时，后续模式和输出配置无法建立可靠的硬件状态。</div></div>
-        <div class="callout success"><strong>本课完成标准</strong>能够从 LED 现象追踪到 <span class="inline-code">LED_Init()</span>、<span class="inline-code">gpio_mode_set()</span>、<span class="inline-code">gpio_bit_write()</span> 和 <span class="inline-code">led_disp()</span>，并解释为什么闪烁任务不应在驱动中阻塞。</div>
+        <div class="debug-list"><div class="debug-item"><strong>LED 完全不亮</strong><span>检查工程是否加入 <span class="inline-code">LED.c</span>、<span class="inline-code">LED_Init()</span> 是否调用、GPIOD 时钟是否开启。</span></div><div class="debug-item"><strong>高低电平相反</strong><span>确认原理图中的 LED 有效电平，不要把 SET/RESET 与亮/灭机械等同。</span></div><div class="debug-item"><strong>LED 不闪烁</strong><span>检查 <span class="inline-code">APP_LED_Task()</span> 是否加入调度表，以及调度器是否得到 1 ms 系统时基。</span></div><div class="debug-item"><strong>系统卡顿</strong><span>检查 LED 驱动和 APP 是否加入阻塞式延时。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：完成一条可解释的 LED 调用链</h3><ol><li>写出 <span class="inline-code">LED.h</span> 的宏和接口。</li><li>调用 <span class="inline-code">LED_Init()</span>，确认 PD10～PD15 的初始输出。</li><li>让 <span class="inline-code">APP_LED_Task()</span> 每 500 ms 翻转 <span class="inline-code">ucLed[0]</span>。</li><li>说明 <span class="inline-code">ucLed[0]</span> 如何经过 <span class="inline-code">led_disp()</span> 到达 PD10。</li></ol></div>
+        <div class="quiz"><h3>自测：为什么 LED 闪烁周期不由 GPIO_OSPEED_50MHZ 决定？</h3><button class="quiz-option">A. GPIO 速度只描述输出驱动特性，周期由 APP 调度任务决定</button><button class="quiz-option">B. GPIO 速度就是 50 ms</button><button class="quiz-option">C. LED 不需要任务</button><div class="quiz-answer">答案：A。当前工程由 1 ms SysTick 支撑调度器，APP_LED_Task() 以 500 ms 周期运行。</div></div>
     </div></section>
 </main>
-<footer class="footer">嵌入式开发05 · GPIO 与 LED 模块 · 教学示例依据 081501/APP/Driver/LED 整理</footer>
+<footer class="footer">嵌入式开发05 · GPIO 与 LED 模块 · 内容已同步 APP_V1 当前 HardWare/LED 与 Function/APP_LED 分层</footer>
 <script src="../../00_课程总览/HTML/assets/courseware.js"></script>
 </body>
 </html>
