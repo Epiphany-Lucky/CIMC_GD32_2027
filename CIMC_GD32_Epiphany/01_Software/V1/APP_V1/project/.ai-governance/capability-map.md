@@ -14,6 +14,7 @@
 | 能力 | 复用入口 | 适用场景 | 不适用 | 登记日期 |
 |------|----------|----------|--------|----------|
 | SysTick 系统时基与毫秒延时 | `../User/systick.c`、`../User/systick.h` | 需要使用 GD32F4xx SysTick 产生 1 ms 节拍、阻塞毫秒延时或读取系统毫秒时间时 | 不用于在 SysTick 中断中执行 OLED、通信、Flash 等复杂业务 | 2026-08-19 |
+| 六路 GPIO LED 驱动与逻辑状态映射 | `../HardWare/LED/LED.c`、`../HardWare/LED/LED.h` | 使用 GPIOD PD10～PD15、`ucLed[6]` 和 `led_disp()` 控制六路 LED 时 | 不在 LED 驱动中实现长时间阻塞或复杂业务状态机 | 2026-08-19 |
 
 ## 三、后端 Service / Mapper
 

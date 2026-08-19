@@ -1,41 +1,52 @@
 /************************************************************
- * °æÈ¨£º2025CIMC Copyright¡£ 
- * ÎÄ¼ş£ºled.h
- * ×÷Õß: Lingyu Meng
- * Æ½Ì¨: 2025CIMC IHD-V04
- * °æ±¾: Lingyu Meng     2025/2/16     V0.01    original
+ * ç‰ˆæƒï¼š2025CIMC Copyrightã€‚
+ * æ–‡ä»¶ï¼šled.h
+ * ä½œè€…: Lingyu Meng
+ * å¹³å°: 2025CIMC IHD-V04
+ * ç‰ˆæœ¬: Lingyu Meng     2025/2/16     V0.01    original
 ************************************************************/
 #ifndef __LED_H
 #define __LED_H
 
-/************************* Í·ÎÄ¼ş *************************/
+/************************* å¤´æ–‡ä»¶ *************************/
 
 #include "HeaderFiles.h"
 
-/************************* ºê¶¨Òå *************************/
+/************************* å®å®šä¹‰ *************************/
 
-//¶¨ÒåµÚÒ»¿ÅLED×´Ì¬º¯Êı
-#define    LED1_OFF()      gpio_bit_reset(GPIOA, GPIO_PIN_4) 	 // µÍµçÆ½   ¹ØµÆ 
-#define    LED1_ON()       gpio_bit_set(GPIOA, GPIO_PIN_4)       // ¸ßµçÆ½   ¿ªµÆ
+// LED 1~6: low level off, high level on
+#define LED_COUNT       6U
+#define LED_GPIO_PORT   GPIOD
+#define LED_GPIO_PINS   (GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12 | \
+                         GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15)
 
-//¶¨ÒåµÚ¶ş¿ÅLED×´Ì¬º¯Êı
-#define    LED2_OFF()      gpio_bit_reset(GPIOA, GPIO_PIN_5) 	 // µÍµçÆ½   ¹ØµÆ 
-#define    LED2_ON()       gpio_bit_set(GPIOA, GPIO_PIN_5)       // ¸ßµçÆ½   ¿ªµÆ
+#define LED1_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_10)
+#define LED1_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_10)
 
-//¶¨ÒåµÚÈı¿ÅLED×´Ì¬º¯Êı
-#define    LED3_OFF()      gpio_bit_reset(GPIOA, GPIO_PIN_6) 	 // µÍµçÆ½   ¹ØµÆ 
-#define    LED3_ON()       gpio_bit_set(GPIOA, GPIO_PIN_6)       // ¸ßµçÆ½   ¿ªµÆ 
+#define LED2_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_11)
+#define LED2_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_11)
 
-//¶¨ÒåµÚËÄ¿ÅLED×´Ì¬º¯Êı
-#define    LED4_OFF()      gpio_bit_reset(GPIOA, GPIO_PIN_7) 	 // µÍµçÆ½   ¹ØµÆ 
-#define    LED4_ON()       gpio_bit_set(GPIOA, GPIO_PIN_7)       // ¸ßµçÆ½   ¿ªµÆ
+#define LED3_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_12)
+#define LED3_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_12)
+
+#define LED4_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_13)
+#define LED4_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_13)
+
+#define LED5_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_14)
+#define LED5_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_14)
+#define LED6_OFF()      gpio_bit_reset(LED_GPIO_PORT, GPIO_PIN_15)
+#define LED6_ON()       gpio_bit_set(LED_GPIO_PORT, GPIO_PIN_15)
  
-/************************ ±äÁ¿¶¨Òå ************************/
+/************************ å˜é‡å®šä¹‰ ************************/
 
 
-/************************ º¯Êı¶¨Òå ************************/
+/************************ å‡½æ•°å®šä¹‰ ************************/
 
-void LED_Init(void);     // LED ³õÊ¼»¯
+extern uint8_t ucLed[LED_COUNT];
+
+void LED_Init(void);     // LED åˆå§‹åŒ–
+void led_disp(uint8_t *led_state);
+void led_task(void);
 				    
 #endif
 
