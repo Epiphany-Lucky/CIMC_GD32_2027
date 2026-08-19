@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发：SPI FLASH</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="SPI-FLASH">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">SPI Flash：从命令字节到可靠存储</h1>
+    <p class="subtitle">SPI 时序、GD25Q 类器件、写使能、忙状态、页写、扇区擦除与 LittleFS 适配</p>
+    <div class="course-meta"><span class="pill">SPI1</span><span class="pill">PB12～PB15</span><span class="pill">DMA0 CH3 / CH4</span><span class="pill">256 B / 4 KB</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#bus">SPI 总线</a></li><li><a href="#device">器件命令</a></li><li><a href="#geometry">页与扇区</a></li><li><a href="#write">写入状态</a></li><li><a href="#driver">驱动封装</a></li><li><a href="#app">应用层</a></li><li><a href="#filesystem">文件系统</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">主线第 07 课 · 非易失存储</p>
+        <h2>Flash 最容易写错的地方不是 SPI，而是页边界、擦除粒度、写使能、忙状态和掉电后的数据一致性。</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/Driver/SPI_FLASH/SPI_FLASH.h</span>、<span class="inline-code">SPI_FLASH.c</span> 和 <span class="inline-code">APP_Flash.c</span>。保留 <span class="inline-code">spi_flash_init()</span>、<span class="inline-code">spi_flash_sector_erase()</span>、<span class="inline-code">spi_flash_page_write()</span>、<span class="inline-code">spi_flash_buffer_write()</span>、<span class="inline-code">Read_Flash()</span>、<span class="inline-code">Write_Flash()</span> 等定义名。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：SPI Flash 是一座有规则的电子仓库</h2>
+        <p class="section-lead">Flash 的价值在于断电后仍能保留数据，但它不像 RAM 一样可以随意覆盖。你需要先通过 SPI 把命令送给芯片，再遵守写使能、页边界、擦除粒度和忙状态规则。应用层说“保存配置”，驱动层必须把这句话翻译成一套安全的命令序列。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：仓库管理员和纸质账本</strong><p>RAM 像桌面上的草稿，写错一笔可以直接擦掉；Flash 像仓库里的纸质账本，空白页可以把墨写成字，但已经写黑的地方不能凭空变白，必须把一整页或一整片区域重新清空。因此 Flash 的写入通常只能把位从 1 变成 0，想把 0 变回 1，就要进行擦除。页是管理员一次处理的小批量，扇区是必须整体清理的区域。</p></div>
+        <h3>1. 从应用数据到存储单元的五层转换</h3>
+        <div class="cause-chain"><div><strong>业务数据</strong>——例如参数、计数器、日志或文件内容。</div><div><strong>高层接口</strong>——<span class="inline-code">Write_Flash()</span>、<span class="inline-code">Read_Flash()</span> 决定地址、长度和数据格式。</div><div><strong>存储几何</strong>——驱动根据 256 字节页和 4 KB 扇区拆分跨页写入，必要时先擦除。</div><div><strong>器件命令</strong>——发送写使能、页编程、读数据、读状态等命令码和 24 位地址。</div><div><strong>SPI 电气</strong>——CS、SCK、MOSI、MISO 按边沿完成实际移位。</div></div>
+        <h3>2. 为什么读取时也要发送一个字节</h3>
+        <p>SPI 是全双工移位总线：主机每输出一位 MOSI，就同时从 MISO 取回一位。读取 Flash 时，主机虽然没有新的有效数据要给器件，但仍然必须提供 SCK；所以驱动发送 dummy byte，利用这 8 个时钟把 Flash 的数据移出来。若只拉低 CS 却不发送时钟，Flash 没有机会把下一字节送到 MISO。</p>
+        <h3>3. 为什么写入前要写使能、写入后要等忙结束</h3>
+        <p>Flash 为了防止误写，不会因为收到页编程命令就无条件修改阵列。主机必须先发送写使能，器件在状态寄存器中置起 WEL，之后的编程或擦除命令才有资格执行。命令发出后，内部高压电路需要时间真正改变存储单元，此时 WIP 会保持为忙。CPU 如果不等待 WIP 清零就立刻发下一条命令，可能读到旧数据、丢失后续命令或破坏事务边界。因此 <span class="inline-code">spi_flash_wait_for_write_end()</span> 不是多余延时，而是对器件内部状态的同步。</p>
+        <h3>4. 页、扇区和“跨页写入”为什么容易出错</h3>
+        <p>参考定义中一页是 256 字节，一个扇区是 4096 字节。页编程命令通常不能跨越页尾：如果从页末只剩 10 字节，却一次发送 30 字节，很多 NOR Flash 会在页内回卷覆盖开头，而不是自动进入下一页。可靠的 <span class="inline-code">spi_flash_buffer_write()</span> 必须先计算当前地址距页尾还剩多少空间，写完这一页后再递进到下一页。擦除则按更大的扇区粒度发生，保存少量配置时应避免每次循环都擦除整扇区。</p>
+        <div class="term-grid"><div class="term-card"><strong>WEL</strong><span>写使能锁存，表示下一次编程/擦除操作被允许。</span></div><div class="term-card"><strong>WIP</strong><span>写入进行中状态，保持为 1 时说明器件仍忙。</span></div><div class="term-card"><strong>页 / 扇区</strong><span>页适合编程，扇区适合擦除；两者是不同的物理粒度。</span></div></div>
+        <div class="misconception"><strong>常见误解：调用 Write_Flash() 就等于数据已经永久可靠。</strong><p>还要验证地址范围、数据长度、擦除条件、WEL/WIP 状态和回读结果；若数据用于掉电保存，还应考虑版本号、校验和、双备份和写入次数。可靠存储不仅是“把字节写进去”，还包括确认它什么时候有效、如何发现损坏以及如何恢复。</p></div>
+    </div></section>
+
+    <section id="bus" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：SPI 是一条由主机提供时钟的移位链</h2><p class="section-lead">参考工程使用 SPI1：PB12 为片选 CS，PB13 为 SCK，PB14 为 MISO，PB15 为 MOSI，并使用 DMA0 CH3/CH4 减少 CPU 搬运。</p>
+        <div class="signal-strip"><div><strong>CS</strong><span>PB12 片选</span></div><div><strong>SCK</strong><span>PB13 时钟</span></div><div><strong>MISO</strong><span>PB14 回读</span></div><div><strong>MOSI</strong><span>PB15 发送</span></div><div><strong>DMA</strong><span>CH3/CH4</span></div></div>
+        <div class="grid grid-4"><article class="info-card"><div class="icon">CS</div><h3>片选边界</h3><p>CS 拉低开始一次命令序列，命令、地址和数据必须在同一次选中期间按顺序发送。</p></article><article class="info-card"><div class="icon">SCK</div><h3>时钟模式</h3><p>CPOL/CPHA 决定数据在哪个边沿改变和采样，模式配置错会导致 ID 读错或数据随机。</p></article><article class="info-card"><div class="icon">↔</div><h3>全双工</h3><p>发送一个字节的同时收到一个字节。读取时发送 dummy byte 只是为了产生时钟。</p></article><article class="info-card"><div class="icon">ID</div><h3>先读 ID</h3><p><span class="inline-code">spi_flash_read_id()</span> 是验证接线、模式、片选和基本通信的第一项实验。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>SPI_FLASH.h · 片选与物理接口</span><button class="copy-btn" data-target="flash-pins">复制代码</button></div><pre><code id="flash-pins">#define SPI_FLASH_CS_LOW()   gpio_bit_reset(GPIOB, GPIO_PIN_12)
+#define SPI_FLASH_CS_HIGH()  gpio_bit_set(GPIOB, GPIO_PIN_12)
+
+/* SPI1: PB13=SCK, PB14=MISO, PB15=MOSI */
+/* DMA0 CH3/CH4：发送与接收的数据搬运 */</code></pre></div>
+    </div></section>
+
+    <section id="device" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：Flash 通过命令字节理解你的意图</h2><p class="section-lead">Flash 不认识“保存配置”这样的业务词，它只认识读 ID、读状态、写使能、读数据、页编程和扇区擦除等命令。</p>
+        <div class="flow"><div class="flow-box">CS LOW</div><div class="flow-arrow">→</div><div class="flow-box">命令码</div><div class="flow-arrow">→</div><div class="flow-box">24 bit 地址</div><div class="flow-arrow">→</div><div class="flow-box">数据 / dummy</div><div class="flow-arrow">→</div><div class="flow-box">CS HIGH</div></div>
+        <div class="code-container"><div class="code-header"><span>SPI_FLASH.c · 一次读取序列的模型</span><button class="copy-btn" data-target="flash-read-seq">复制代码</button></div><pre><code id="flash-read-seq">void spi_flash_start_read_sequence(uint32_t read_addr)
+{
+    SPI_FLASH_CS_LOW();
+    spi_flash_send_byte(READ_DATA_CMD);
+    spi_flash_send_byte((uint8_t)(read_addr &gt;&gt; 16));
+    spi_flash_send_byte((uint8_t)(read_addr &gt;&gt; 8));
+    spi_flash_send_byte((uint8_t)read_addr);
+    /* 后续发送 dummy byte，每个时钟从 MISO 取一个数据字节 */
+}
+
+uint8_t spi_flash_read_byte(void)
+{
+    return spi_flash_send_byte(0xFFU);
+}</code></pre></div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="read">读</button><button class="tab-btn" data-tab="status">状态</button><button class="tab-btn" data-tab="id">ID</button></div><div id="read" class="tab-content active"><p>读数据通常不需要写使能；CS、命令、地址和连续 dummy 时钟形成一条读序列。</p></div><div id="status" class="tab-content"><p>状态寄存器中的 WIP 位表示内部写/擦除是否忙，WEL 位表示写使能锁存是否置位。</p></div><div id="id" class="tab-content"><p>读 ID 能把“硬件没接好”和“上层读写流程错误”分开，是最先应该完成的通信诊断。</p></div></div>
+    </div></section>
+
+    <section id="geometry" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：页和扇区决定地址算法</h2><p class="section-lead">Flash 的写入和擦除粒度不同。参考工程使用 256 字节页、4096 字节扇区和 4096 字节共享缓冲区。</p>
+        <div class="metric-row"><div class="metric-card"><strong>256 B</strong><span>SPI_FLASH_PAGE_SIZE</span></div><div class="metric-card"><strong>4 KB</strong><span>SPI_FLASH_SECTOR_SIZE</span></div><div class="metric-card"><strong>4 KB</strong><span>SPI_FLASH_BUFFER_SIZE</span></div><div class="metric-card"><strong>0→1</strong><span>通常必须先擦除</span></div></div>
+        <div class="code-container"><div class="code-header"><span>SPI_FLASH.h · 存储几何参数</span><button class="copy-btn" data-target="flash-geometry">复制代码</button></div><pre><code id="flash-geometry">#define SPI_FLASH_PAGE_SIZE    256U
+#define SPI_FLASH_SECTOR_SIZE  4096U
+#define SPI_FLASH_BUFFER_SIZE  4096U
+
+extern uint8_t  flash_buffer[SPI_FLASH_BUFFER_SIZE];
+extern uint32_t flash_buffer_len;</code></pre></div>
+        <div class="formula">当前页剩余空间 = PAGE_SIZE − (write_addr mod PAGE_SIZE)</div>
+        <div class="grid grid-3"><article class="info-card"><h3>页写不能跨页</h3><p>如果从地址 250 写 20 字节，当前页只剩 6 字节，必须拆成两次页写，否则器件可能回卷覆盖页首。</p></article><article class="info-card"><h3>擦除以扇区为单位</h3><p>修改一个字节通常不能直接把 0 写回 1，需要读出整个扇区、修改 RAM 缓冲区、擦除扇区再写回。</p></article><article class="info-card"><h3>地址要对齐物理单位</h3><p>LittleFS 或上层日志系统需要知道页写大小和扇区擦除大小，否则会产生跨边界错误。</p></article></div>
+    </div></section>
+
+    <section id="write" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：写入前后的状态机</h2><p class="section-lead">写和擦除不是瞬间完成的。软件必须先解锁，再发命令，然后轮询 WIP，最后才能安全开始下一次操作。</p>
+        <div class="trace"><div class="trace-item"><div><h3>写使能</h3><p>调用 <span class="inline-code">spi_flash_write_enable()</span>，置位 WEL。读操作通常不需要这一步。</p></div></div><div class="trace-item"><div><h3>发送命令、地址和数据</h3><p>CS 拉低，按器件协议发送编程或擦除命令；页写数据不能超过当前页边界。</p></div></div><div class="trace-item"><div><h3>等待内部操作</h3><p><span class="inline-code">spi_flash_wait_for_write_end()</span> 读取状态寄存器，等待 WIP 清零。</p></div></div><div class="trace-item"><div><h3>确认并释放</h3><p>CS 拉高，必要时读取回校验；不能在忙状态下假设数据已落盘。</p></div></div></div>
+        <div class="code-container"><div class="code-header"><span>SPI_FLASH.c · 页写与跨页封装</span><button class="copy-btn" data-target="flash-write">复制代码</button></div><pre><code id="flash-write">void spi_flash_page_write(uint8_t *pbuffer,
+                          uint32_t write_addr,
+                          uint16_t num_byte_to_write)
+{
+    uint16_t page_left = (uint16_t)(SPI_FLASH_PAGE_SIZE
+                         - (write_addr % SPI_FLASH_PAGE_SIZE));
+    if (num_byte_to_write &gt; page_left)
+    {
+        return; /* 单页接口拒绝跨页 */
+    }
+
+    spi_flash_write_enable();
+    SPI_FLASH_CS_LOW();
+    /* 发送 PAGE_PROGRAM、地址和 num_byte_to_write 个数据 */
+    SPI_FLASH_CS_HIGH();
+    spi_flash_wait_for_write_end();
+}
+
+void spi_flash_buffer_write(uint8_t *pbuffer,
+                            uint32_t write_addr,
+                            uint32_t num_byte_to_write)
+{
+    /* 计算当前页剩余、拆分跨页数据，循环调用页写接口 */
+}</code></pre></div>
+        <div class="callout warning"><strong>写使能不是永久开关</strong>很多 NOR Flash 在一次编程/擦除完成后会自动清除 WEL。每次写或擦除前都要重新执行写使能，并检查忙状态。</div>
+    </div></section>
+
+    <section id="driver" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：从底层命令封装到应用接口</h2><p class="section-lead">驱动层隐藏命令码、片选、DMA 和等待逻辑，上层通过 <span class="inline-code">Read_Flash()</span> / <span class="inline-code">Write_Flash()</span> 表达业务意图。</p>
+        <div class="code-container"><div class="code-header"><span>SPI_FLASH.h · 驱动 API 分层</span><button class="copy-btn" data-target="flash-api">复制代码</button></div><pre><code id="flash-api">void spi_flash_init(void);
+void spi_flash_sector_erase(uint32_t sector_addr);
+void spi_flash_bulk_erase(void);
+void spi_flash_page_write(uint8_t *pbuffer, uint32_t write_addr,
+                          uint16_t num_byte_to_write);
+void spi_flash_buffer_write(uint8_t *pbuffer, uint32_t write_addr,
+                            uint32_t num_byte_to_write);
+void spi_flash_buffer_read(uint8_t *pbuffer, uint32_t read_addr,
+                           uint16_t num_byte_to_read);
+uint32_t spi_flash_read_id(void);
+void spi_flash_write_enable(void);
+void spi_flash_wait_for_write_end(void);
+void Read_Flash(uint32_t addr, uint16_t num_byte_to_read);
+void Write_Flash(uint32_t addr, const char *format, ...);</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Flash.c · 应用层调用示意</span><button class="copy-btn" data-target="flash-app">复制代码</button></div><pre><code id="flash-app">void Flash_Task(void)
+{
+    Read_Flash(0x1234U, 5U);
+    my_printf(USART0, "exti_Flash=%s\r\n", flash_buffer);
+
+    /* Write_Flash 内部负责格式化，再执行擦除/写入流程 */
+    Write_Flash(0x1234U, "%s", "ooooo");
+}</code></pre></div>
+        <div class="source-map"><span>SPI_FLASH.h：接口与物理参数</span><span>SPI_FLASH.c：命令/时序/DMA</span><span>APP_Flash.c：业务读写</span><span>flash_buffer：应用缓冲区</span></div>
+    </div></section>
+
+    <section id="app" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：Flash_Task() 才是业务真正使用 Flash 的地方</h2><p class="section-lead">驱动层解决“怎样可靠读写”，应用层解决“保存什么、什么时候保存、读回来后交给谁”。参考工程的 <span class="inline-code">Flash_Task()</span> 就是这条边界的示例。</p>
+        <div class="code-container"><div class="code-header"><span>APP/Function/APP_Flash.c · 应用任务</span><button class="copy-btn" data-target="flash-task-app">复制代码</button></div><pre><code id="flash-task-app">void Flash_Task(void)
+{
+    Read_Flash(0x1234U, 5U);
+    my_printf(USART0, "exti_Flash= %s\r\n", flash_buffer);
+
+    /* 业务层只指定地址和内容，不直接控制 CS/WIP */
+    Write_Flash(0x1234U, "ooooo");
+}
+</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>Function.c / main.c · 应用任务接入</span><button class="copy-btn" data-target="flash-schedule">复制代码</button></div><pre><code id="flash-schedule">static task_t scheduler_task[] =
+{
+    {Key_Stat,   KEY_SCAN_PERIOD_MS, 0U},
+    {Flash_Task, 1000U,              0U},
+    {led_task,   500U,               0U}
+};
+
+int main(void)
+{
+    System_Init();       /* 内部包含 spi_flash_init() */
+    while (1)
+    {
+        UsrFunction();
+    }
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>保存时机</h3><p>配置变化后保存，而不是每个循环都写，避免阻塞任务并减少 Flash 擦写次数。</p></article><article class="info-card"><h3>输出方式</h3><p><span class="inline-code">my_printf(USART0, ...)</span> 适合调试和回读；需要对外设备通信时可使用 <span class="inline-code">RS485_Printf()</span>。</p></article><article class="info-card"><h3>任务边界</h3><p>Flash 擦除可能耗时较长，应放在低频或低优先级任务中，避免阻塞 KEY、UART 和实时采样。</p></article></div>
+        <div class="callout"><strong>应用层的核心问题</strong>不是“能不能写进去”，而是“何时写、写什么、写失败怎么办、掉电后如何恢复”。这些问题不能由 <span class="inline-code">spi_flash_page_write()</span> 单独回答。</div>
+    </div></section>
+
+    <section id="filesystem" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：当裸地址不够用时，引入 LittleFS</h2><p class="section-lead">直接使用地址适合固定配置和少量记录；当数据变成多个文件、日志或升级包，就需要文件系统管理空间、目录、磨损和掉电一致性。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>块设备模型</h3><p>LittleFS 把 Flash 看作可读、可编程、可擦除的块设备。一个逻辑 block 通常对应一个 4 KB 物理扇区。</p></article><article class="info-card"><h3>适配层</h3><p><span class="inline-code">read/prog/erase/sync</span> 回调把逻辑块和偏移转换为 <span class="inline-code">spi_flash_buffer_read()</span>、页写和扇区擦除。</p></article><article class="info-card"><h3>参数必须匹配</h3><p><span class="inline-code">prog_size</span> 对应页大小 256，<span class="inline-code">block_size</span> 对应擦除块 4096，配置错误会破坏文件系统。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>lfs_port.c · 适配层地址换算教学模型</span><button class="copy-btn" data-target="lfs-port">复制代码</button></div><pre><code id="lfs-port">static int lfs_deskio_read(const struct lfs_config *c,
+                           lfs_block_t block, lfs_off_t off,
+                           void *buffer, lfs_size_t size)
+{
+    uint32_t flash_addr = block * c-&gt;block_size + off;
+    spi_flash_buffer_read((uint8_t *)buffer,
+                          flash_addr,
+                          (uint16_t)size);
+    return 0;
+}
+
+static int lfs_deskio_erase(const struct lfs_config *c,
+                            lfs_block_t block)
+{
+    uint32_t sector_addr = block * c-&gt;block_size;
+    spi_flash_sector_erase(sector_addr);
+    return 0;
+}</code></pre></div>
+        <div class="callout warning"><strong>文件系统不能修复底层驱动错误</strong>LittleFS 的掉电安全、磨损均衡和日志结构建立在可靠的读/写/擦除/同步接口之上。先完成读 ID、读写回读和边界测试，再进入文件系统。</div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">故障定位与实验验收</h2>
+        <div class="debug-list"><div class="debug-item"><strong>ID 读错</strong><span>检查 CS、SPI 模式、时钟、MOSI/MISO 连接、GPIO 复用和器件供电。</span></div><div class="debug-item"><strong>写后读不到</strong><span>检查是否执行写使能、是否等待 WIP 清零、地址是否正确、是否在写前擦除。</span></div><div class="debug-item"><strong>跨页数据损坏</strong><span>检查 <span class="inline-code">spi_flash_buffer_write()</span> 是否按页拆分，特别是页末地址。</span></div><div class="debug-item"><strong>偶发旧数据</strong><span>检查 DMA 传输完成、CS 时序、缓存复用和读取前是否仍处于忙状态。</span></div><div class="debug-item"><strong>文件系统挂载失败</strong><span>检查 LittleFS 的 <span class="inline-code">read_size</span>、<span class="inline-code">prog_size</span>、<span class="inline-code">block_size</span> 与物理器件参数。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：完成一次从裸地址到文件的验证</h3><ol><li>读取并打印 <span class="inline-code">spi_flash_read_id()</span>。</li><li>对一个 4 KB 扇区执行擦除，写入跨页数据并回读比对。</li><li>故意从页末开始写入，记录驱动如何拆分。</li><li>构造断电/复位场景，说明为什么 WIP 和同步不能省略。</li><li>最后配置 LittleFS 适配层，完成文件创建、写入、读取和卸载。</li></ol></div>
+        <div class="quiz"><h3>自测：修改 Flash 中一个字节为什么可能需要擦除 4 KB？</h3><button class="quiz-option">A. NOR Flash 通常以扇区为擦除粒度，不能只擦一个字节</button><button class="quiz-option">B. SPI 每次只能传 4096 字节</button><button class="quiz-option">C. 256 字节页就是 4 KB</button><div class="quiz-answer">答案：A。写入通常只能把位从 1 变成 0，想恢复 0 到 1 必须按器件支持的扇区粒度擦除，再把未修改数据写回。</div></div>
+        <div class="callout success"><strong>本课完成标准</strong>能够画出 CS/命令/地址/数据时序，解释页写和扇区擦除的区别，追踪 <span class="inline-code">Write_Flash()</span> 到底层状态机，并说明 LittleFS 适配层如何把逻辑块映射到物理地址。</div>
+    </div></section>
+</main>
+<footer class="footer">嵌入式开发 · SPI FLASH · 教学示例依据 081501/APP/Driver/SPI_FLASH 与 APP_Flash 整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

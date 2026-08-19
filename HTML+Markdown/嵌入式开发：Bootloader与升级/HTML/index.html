@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发：Bootloader 与升级流程</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+    <style>
+        .memory-map { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin:20px 0; }
+        .memory-block { min-height:122px; padding:15px 13px; border:1px solid #dfe7f0; border-radius:12px; background:linear-gradient(145deg,#f8fbff,#fff); box-shadow:0 5px 15px rgba(35,63,95,.07); }
+        .memory-block strong { display:block; margin-bottom:8px; color:var(--primary-deep); font-family:"SFMono-Regular",Consolas,monospace; font-size:.9rem; }
+        .memory-block span { display:block; margin-bottom:7px; color:#243b53; font-family:"SFMono-Regular",Consolas,monospace; font-size:.78rem; word-break:break-all; }
+        .memory-block small { display:block; color:var(--muted-color); font-size:.78rem; line-height:1.55; }
+        .memory-block.boot { border-top:3px solid #007aff; }
+        .memory-block.param { border-top:3px solid #7c3aed; }
+        .memory-block.app { border-top:3px solid #10b981; }
+        .memory-block.backup { border-top:3px solid #f59e0b; }
+        .memory-block.staging { border-top:3px solid #ef4444; }
+        .vector-card { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:20px 0; }
+        .vector-card > div { padding:15px; border:1px solid #e5eaf1; border-radius:11px; background:#fff; }
+        .vector-card strong { display:block; margin-bottom:7px; color:var(--primary-deep); }
+        .vector-card span { color:var(--text-color); font-size:.88rem; line-height:1.7; }
+        .state-board { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:20px 0; }
+        .state-card { padding:15px; border:1px solid #dfe7f0; border-radius:11px; background:#f8fbff; }
+        .state-card strong { display:block; margin-bottom:7px; color:var(--primary-deep); font-family:"SFMono-Regular",Consolas,monospace; }
+        .state-card span { color:var(--text-color); font-size:.86rem; line-height:1.65; }
+        @media (max-width:900px) { .memory-map { grid-template-columns:repeat(3,minmax(0,1fr)); } .vector-card { grid-template-columns:1fr 1fr; } .state-board { grid-template-columns:1fr 1fr; } }
+        @media (max-width:640px) { .memory-map,.vector-card,.state-board { grid-template-columns:1fr; } }
+    </style>
+</head>
+<body class="course-page" data-course="bootloader">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">Bootloader 与升级流程</h1>
+    <p class="subtitle">从复位向量、Flash 分区，到校验、安装、备份和安全回滚</p>
+    <div class="course-meta"><span class="pill">GD32F4xx</span><span class="pill">Flash 分区</span><span class="pill">CRC32</span><span class="pill">RS485 升级</span></div>
+</div></header>
+<nav class="top-nav"><ul>
+    <li><a class="active" href="#goal">学习目标</a></li>
+    <li><a href="#from-zero">从零理解</a></li>
+    <li><a href="#flash-map">Flash 分区</a></li>
+    <li><a href="#vector">向量表与跳转</a></li>
+    <li><a href="#param">参数状态</a></li>
+    <li><a href="#crc">CRC 校验</a></li>
+    <li><a href="#protocol">升级协议</a></li>
+    <li><a href="#receive">接收暂存</a></li>
+    <li><a href="#install">安装回滚</a></li>
+    <li><a href="#run">复制验证</a></li>
+    <li><a href="#debug">调试验收</a></li>
+</ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">系统工程扩展 · Bootloader 第四课</p>
+        <h2>Bootloader 的核心不是“跳转到 APP”，而是让升级失败时设备仍然有机会恢复。</h2>
+        <p>本课依据 <span class="inline-code">081501/APP/Driver/Bootloader</span>、<span class="inline-code">081501/Bootloader/Function</span>、<span class="inline-code">APP_Task.c</span>、<span class="inline-code">APP_Ascll.c</span> 和 <span class="inline-code">Send_Ask</span> 协议重新编写。课程从 GD32 Flash 分区和 Cortex-M4 向量表开始，逐步进入 <span class="inline-code">Boot_AppIsValid()</span>、<span class="inline-code">Boot_JumpToApp()</span>、<span class="inline-code">Boot_ParamSave()</span>、<span class="inline-code">Boot_Crc32Calc()</span>、<span class="inline-code">Boot_Update()</span>、<span class="inline-code">Boot_Install()</span> 和 <span class="inline-code">Boot_Rollback_Process()</span>。</p>
+        <div class="callout success"><strong>本课的最终闭环</strong>APP 收到升级命令后保存 BootParam_t 和 BOOT_UPDATE_REQUESTED，复位进入 Bootloader；Bootloader 在窗口内等待命令，接收固件到 RAM，再写入 STAGING 区，检查魔数和 CRC；安装前备份当前 APP，擦除并写入运行区，重新校验向量表和 CRC，成功后复位启动新 APP，失败则保留失败状态并支持回滚。</div>
+        <div class="callout" style="margin-top:14px"><strong>上一课的连接</strong>低功耗课程讲过复位、系统恢复和通信收尾；本课把这些状态连接到固件升级：<a href="../../嵌入式开发：低功耗与唤醒/HTML/index.html">返回《低功耗与唤醒管理》</a>。</div>
+    </div></section>
+
+    <section id="run" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">先把代码跑起来：PC 算法验证与 GD32 Bootloader 冒烟测试</h2>
+        <p class="section-lead">Bootloader 同样分成两条路径。PC 示例验证不依赖芯片的 CRC、魔数、长度和 Flash 地址边界；GD32 示例用于现有 Bootloader 工程，验证参数区读取、APP 向量表和 USART1/RS485 输出。真实升级仍要使用协议帧、STAGING、APP、BACKUP 和断电实验完成。</p>
+        <div class="grid grid-2">
+            <article class="info-card"><h3>方式 A：电脑直接运行</h3><p>下载 <a href="../示例代码/PC/bootloader_logic_demo.c" download>bootloader_logic_demo.c</a>，执行：</p><pre><code>gcc -std=c11 -Wall -Wextra -Werror bootloader_logic_demo.c -o bootloader_logic_demo.exe
+.\\bootloader_logic_demo.exe</code></pre><p>预期看到 CRC32、CRC16、Flash 范围、合法包和坏包拒绝测试，最后输出 <span class="inline-code">BOOTLOADER LOGIC DEMO: PASS</span>。</p></article>
+            <article class="info-card"><h3>方式 B：GD32F470 Bootloader 实机</h3><p>下载 <a href="../示例代码/GD32/boot_crc32.h" download>boot_crc32.h</a>、<a href="../示例代码/GD32/boot_crc32.c" download>boot_crc32.c</a> 和 <a href="../示例代码/GD32/boot_smoke_test.c" download>boot_smoke_test.c</a>。CRC 文件放入 Bootloader 工程对应目录；冒烟测试加入工程，并在 `main.c` 的 `Boot_Task()` 前调用 `Boot_SmokeTest()`。</p><p>USART1/RS485 使用 PA2/PA3，PA1 为收发方向控制；通过串口终端观察参数、CRC 和 APP 向量表状态。</p></article>
+        </div>
+        <div class="code-container"><div class="code-header"><span>Bootloader PC 验证 · 复制命令</span><button class="copy-btn" data-target="boot-run-command-code">复制命令</button></div><pre><code id="boot-run-command-code">gcc -std=c11 -Wall -Wextra -Werror bootloader_logic_demo.c -o bootloader_logic_demo.exe
+.\\bootloader_logic_demo.exe</code></pre></div>
+        <div class="grid grid-3"><article class="term-card"><strong>Boot/APP 关系</strong><span>内部 Flash 分区由 `Bootloader_define.h` 固定；APP 起始地址 0x08011000 必须和 APP 链接配置一致。</span></article><article class="term-card"><strong>升级通信</strong><span>USART1 的 PA2/PA3 连接 RS485 收发器，PA1 控制 485_CS/收发方向；发送完应答后再复位。</span></article><article class="term-card"><strong>调试下载</strong><span>SWD 用于首次下载和故障恢复；BOOT0/R1 决定启动路径，不能把 SWD 下载和 RS485 升级混为一谈。</span></article></div>
+        <div class="callout warning"><strong>代码阅读顺序</strong>先验证地址范围和向量表，再验证参数 CRC，之后才看通信收包、STAGING 写入、BACKUP 备份和 APP 安装。任何一步失败都应该停在安全状态，不能跳过检查直接擦写 APP。</div>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：为什么需要 Bootloader</h2>
+        <p class="section-lead">如果没有 Bootloader，更新固件通常要依靠调试器或下载器直接擦写芯片。设备一旦安装在现场，用户不能方便地接调试器；如果升级过程中断电，正在运行的 APP 可能被擦掉一半，设备就无法再次启动。</p>
+        <div class="analogy-card"><strong>把 Flash 想成一座有备用仓库的工厂</strong><p>Bootloader 是门卫和维修员，开机时先判断生产线上的 APP 是否完整；APP 是当前正在运行的生产程序；STAGING 是新程序的收货区；BACKUP 是升级前旧程序的备份仓库；PARAM 是记录当前升级状态、版本和错误的值班日志。只有新货物收齐、验收合格，维修员才会替换生产线。</p></div>
+        <div class="term-grid"><div class="term-card"><strong>Bootloader</strong><span>复位后最先运行，负责判断是否进入升级、校验 APP、接收固件和执行安装。</span></div><div class="term-card"><strong>APP</strong><span>设备的正常业务程序，负责采样、显示、通信、日志和发起升级请求。</span></div><div class="term-card"><strong>升级包</strong><span>通过 RS485 传入的固件数据，必须有边界、魔数、长度和 CRC 等可验证信息。</span></div></div>
+        <h3>升级系统必须解决五个问题</h3>
+        <div class="cause-chain"><div><strong>怎么知道 APP 在哪里</strong>——需要固定的 Flash 分区和 APP 起始地址。</div><div><strong>怎么知道 APP 能启动</strong>——检查栈顶地址、复位向量、Thumb 位和代码范围。</div><div><strong>怎么保证包没有损坏</strong>——使用魔数、长度、CRC32 和写后读回校验。</div><div><strong>断电怎么办</strong>——新包先放 STAGING，安装前备份旧 APP，使用参数状态记录安装阶段。</div><div><strong>新 APP 失败怎么办</strong>——使用 BACKUP 区和回滚请求恢复最近一次有效 APP。</div></div>
+        <div class="misconception"><strong>常见误解：只要 CRC 正确，升级就一定安全。</strong><p>CRC 只能说明某段数据与发送方计算结果一致，不能证明地址正确、向量表正确、APP 大小合法、参数状态可信，也不能单独解决掉电中断和错误安装。</p></div>
+    </div></section>
+
+    <section id="flash-map" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：GD32 Flash 分区是所有安全策略的地基</h2>
+        <p class="section-lead">当前工程使用 512 KB Flash，页大小定义为 0x1000。Bootloader、参数区、APP 运行区、备份区和暂存区必须互不重叠。每个区域的起始地址和容量都参与参数校验，不能由上位机随意修改。</p>
+        <div class="memory-map"><div class="memory-block boot"><strong>BOOT</strong><span>0x08000000</span><small>64 KB · 复位后先执行</small></div><div class="memory-block param"><strong>PARAM</strong><span>0x08010000</span><small>4 KB · 状态/参数/CRC</small></div><div class="memory-block app"><strong>APP RUN</strong><span>0x08011000</span><small>128 KB · 当前运行程序</small></div><div class="memory-block backup"><strong>BACKUP</strong><span>0x08031000</span><small>128 KB · 升级前备份</small></div><div class="memory-block staging"><strong>STAGING</strong><span>0x08051000</span><small>128 KB · 新固件暂存</small></div></div>
+        <div class="code-container"><div class="code-header"><span>Bootloader_define.h · 可直接编译的地址定义</span><button class="copy-btn" data-target="flash-map-code">复制定义</button></div><pre><code id="flash-map-code">#define BL_FLASH_BASE_ADDR       0x08000000UL
+#define BL_FLASH_TOTAL_SIZE      0x00080000UL
+#define BL_FLASH_END_ADDR        0x0807FFFFUL
+#define BL_FLASH_PAGE_SIZE       0x00001000UL
+
+#define BL_BOOT_START_ADDR       0x08000000UL
+#define BL_BOOT_SIZE             0x00010000UL
+
+#define BL_PARAM_START_ADDR      0x08010000UL
+#define BL_PARAM_SIZE            0x00001000UL
+
+#define BL_APP_START_ADDR        0x08011000UL
+#define BL_APP_SIZE              0x00020000UL
+
+#define BL_BACKUP_START_ADDR     0x08031000UL
+#define BL_BACKUP_SIZE           0x00020000UL
+
+#define BL_STAGING_START_ADDR    0x08051000UL
+#define BL_STAGING_SIZE          0x00020000UL</code></pre></div>
+        <div class="formula"><strong>地址边界检查</strong><span>区域末地址 = 起始地址 + 区域大小 − 1；任何擦除/写入范围都必须位于 BL_FLASH_BASE_ADDR 到 BL_FLASH_END_ADDR 内</span></div>
+        <p>这里的 APP_START_ADDR 是 APP 的向量表起始地址，不是 APP 中某个 C 函数的地址。链接脚本或 Keil scatter 文件必须把 APP 的代码放到这个地址，否则 Bootloader 读取到的栈顶和复位向量就没有意义。</p>
+        <div class="callout warning"><strong>分区不能只写在课件里</strong>地址还必须同时出现在 Bootloader、APP 链接配置、升级工具和参数校验中。任意一处不同，都会出现写错区域、跳转错误或升级包无法安装。</div>
+    </div></section>
+
+    <section id="vector" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：向量表为什么能判断 APP 是否可启动</h2>
+        <p class="section-lead">Cortex-M4 程序映像的起始位置通常不是 main()，而是一张向量表。第一个字是初始栈顶 MSP，第二个字是 Reset_Handler 地址。Bootloader 读取这两个字，就能在不执行 APP 的情况下做第一轮合法性判断。</p>
+        <div class="vector-card"><div><strong>APP 起始地址 + 0</strong><span>初始主栈指针 MSP，必须落在芯片 SRAM 或 TCM 合法范围。</span></div><div><strong>APP 起始地址 + 4</strong><span>复位向量 Reset_Handler，最低位必须为 1，表示 Thumb 状态。</span></div><div><strong>后续向量</strong><span>HardFault、SysTick、USART 和外部中断处理函数地址。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>Bootloader.c · Boot_AppIsValid() 工程函数</span><button class="copy-btn" data-target="app-valid-code">复制函数</button></div><pre><code id="app-valid-code">bool Boot_AppIsValid(void)
+{
+    uint32_t app_stack;
+    uint32_t app_reset;
+    uint32_t reset_addr;
+
+    app_stack = *(volatile uint32_t *)BL_APP_START_ADDR;
+    app_reset = *(volatile uint32_t *)
+                (BL_APP_START_ADDR + 4UL);
+
+    /* 向量表中的复位地址最低位是 Thumb 标志 */
+    reset_addr = app_reset &amp; ~1UL;
+
+    if (!((app_stack &gt;= BL_SRAM_START_ADDR &amp;&amp;
+           app_stack &lt;= BL_SRAM_END_ADDR) ||
+          (app_stack &gt;= BL_TCM_START_ADDR &amp;&amp;
+           app_stack &lt;= BL_TCM_END_ADDR)))
+        return false;
+
+    if ((app_reset &amp; 1UL) == 0UL)
+        return false;
+
+    if ((reset_addr &lt; BL_APP_START_ADDR) ||
+        (reset_addr &gt;= BL_APP_START_ADDR + BL_APP_SIZE))
+        return false;
+
+    return true;
+}</code></pre></div>
+        <div class="register-grid"><div class="register-cell"><strong>栈顶地址</strong><span>错误时常见为 0xFFFFFFFF、0x00000000 或落在 Flash 区。</span></div><div class="register-cell"><strong>Thumb 位</strong><span>ARM Cortex-M 运行 Thumb 指令，复位向量最低位必须为 1。</span></div><div class="register-cell"><strong>代码范围</strong><span>复位地址必须落在 APP 运行区，不能跳到 Bootloader 或 RAM 的随机地址。</span></div><div class="register-cell"><strong>局限</strong><span>向量合法不等于整个 APP CRC 正确，还需要长度、CRC 和业务状态共同判断。</span></div></div>
+        <p>Boot_AppIsValid() 是启动安全的第一道门。它不应该直接执行未知地址的函数，也不能只判断 APP 区第一个字不是 0xFFFFFFFF。必须同时验证栈、复位向量和地址范围。</p>
+    </div></section>
+
+    <section id="jump" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：Boot_JumpToApp() 做的不只是函数调用</h2>
+        <p class="section-lead">APP 不是 Bootloader 中的普通函数。Bootloader 和 APP 可能使用不同的向量表、SysTick、NVIC 中断配置和栈空间。跳转前必须把 CPU 环境切换到 APP 期望的状态。</p>
+        <div class="cause-chain"><div><strong>关闭中断</strong>——避免 Bootloader 的中断在 APP 启动过程中继续执行。</div><div><strong>清理 SysTick</strong>——清除 Bootloader 的系统滴答计数和控制状态。</div><div><strong>清理 NVIC</strong>——关闭并清除外部中断使能和挂起位。</div><div><strong>切换 VTOR</strong>——让中断向量表指向 BL_APP_START_ADDR。</div><div><strong>设置 MSP</strong>——使用 APP 向量表中的第一个字作为新的主栈。</div><div><strong>执行 Reset_Handler</strong>——跳转到 APP 向量表中的第二个字。</div></div>
+        <div class="code-container"><div class="code-header"><span>Bootloader.c · Boot_JumpToApp() 工程函数</span><button class="copy-btn" data-target="jump-code">复制函数</button></div><pre><code id="jump-code">typedef void (*app_entry_t)(void);
+
+void Boot_JumpToApp(void)
+{
+    uint32_t index;
+    uint32_t app_stack;
+    uint32_t app_reset;
+    app_entry_t app_entry;
+
+    app_stack = *(volatile uint32_t *)BL_APP_START_ADDR;
+    app_reset = *(volatile uint32_t *)
+                (BL_APP_START_ADDR + 4UL);
+    app_entry = (app_entry_t)app_reset;
+
+    __disable_irq();
+
+    SysTick-&gt;CTRL = 0U;
+    SysTick-&gt;LOAD = 0U;
+    SysTick-&gt;VAL  = 0U;
+
+    for (index = 0U; index &lt; 8U; index++)
+    {
+        NVIC-&gt;ICER[index] = 0xFFFFFFFFUL;
+        NVIC-&gt;ICPR[index] = 0xFFFFFFFFUL;
+    }
+
+    SCB-&gt;VTOR = BL_APP_START_ADDR;
+
+    __set_CONTROL(0U);
+    __set_PSP(0U);
+    __set_MSP(app_stack);
+
+    __DSB();
+    __ISB();
+
+    __enable_irq();
+    app_entry();
+
+    while (1)
+    {
+    }
+}</code></pre></div>
+        <div class="callout warning"><strong>必须先验证再跳转</strong>Boot_JumpToApp() 本身不负责判断 APP 是否有效。调用者应先执行 Boot_AppIsValid()，否则错误向量会让设备进入 HardFault 或跑飞。</div>
+    </div></section>
+
+    <section id="param" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：BootParam_t 是跨复位的升级状态机</h2>
+        <p class="section-lead">APP 和 Bootloader 之间不能依靠 RAM 变量传递升级请求，因为 NVIC_SystemReset() 后 RAM 状态不应被当作可靠协议。当前工程把状态写入参数区，复位后 Bootloader 再读取。</p>
+        <div class="code-container"><div class="code-header"><span>boot_param.h · BootParam_t 完整结构体</span><button class="copy-btn" data-target="param-struct-code">复制结构体</button></div><pre><code id="param-struct-code">typedef struct
+{
+    uint32_t version;
+    uint32_t update_state;
+
+    uint32_t device_id;
+    uint32_t baudrate;
+
+    uint32_t package_size;
+    uint32_t package_crc32;
+
+    uint32_t app_size;
+    uint32_t app_crc32;
+
+    uint32_t app_run_addr;
+    uint32_t app_backup_addr;
+    uint32_t package_addr;
+
+    uint32_t update_count;
+    uint32_t fail_count;
+    uint32_t last_error;
+    uint32_t huigun_flag;
+    uint32_t param_crc32;
+} BootParam_t;</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>状态</h3><p>BOOT_UPDATE_IDLE、BOOT_UPDATE_REQUESTED、BOOT_UPDATE_PACKAGE_READY、BOOT_UPDATE_INSTALLING 和 BOOT_UPDATE_FAILED。</p></article><article class="info-card"><h3>位置</h3><p>app_run_addr、app_backup_addr 和 package_addr 必须与固定分区一致。</p></article><article class="info-card"><h3>统计</h3><p>update_count、fail_count 和 last_error 帮助判断升级是否重复失败。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>boot_param.c · Boot_ParamIsValid() 工程函数</span><button class="copy-btn" data-target="param-valid-code">复制函数</button></div><pre><code id="param-valid-code">static bool Boot_ParamIsValid(const BootParam_t *param)
+{
+    if (param == NULL)
+        return false;
+
+    if (param-&gt;version != BOOT_PARAM_VERSION)
+        return false;
+
+    if (param-&gt;update_state &gt; BOOT_UPDATE_FAILED)
+        return false;
+
+    if (param-&gt;device_id == 0U ||
+        param-&gt;device_id &gt;= 0xFFFFU)
+        return false;
+
+    if (!Boot_IsBaudrateValid(param-&gt;baudrate))
+        return false;
+
+    if (param-&gt;app_run_addr != BL_APP_START_ADDR ||
+        param-&gt;app_backup_addr != BL_BACKUP_START_ADDR ||
+        param-&gt;package_addr != BL_STAGING_START_ADDR)
+        return false;
+
+    if (param-&gt;package_size &gt; BL_STAGING_SIZE ||
+        param-&gt;app_size &gt; BL_APP_SIZE)
+        return false;
+
+    if (Boot_ParamCalcCrc(param) != param-&gt;param_crc32)
+        return false;
+
+    return true;
+}</code></pre></div>
+        <p>Boot_ParamLoad() 读取参数页后，如果校验失败，会调用 Boot_ParamSetDefault() 生成默认参数并返回 false。Boot_Task() 发现加载失败后再使用 Boot_ParamSave() 写回。这样，参数页损坏不会直接让 Bootloader 使用随机数据。</p>
+    </div></section>
+
+    <section id="flash" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：Flash 擦除和写入必须有边界</h2>
+        <p class="section-lead">GD32 Flash 不能像 RAM 一样直接覆盖。擦除通常按页进行，写入要遵守对齐和编程宽度规则。Boot_FlashErase() 和 Boot_FlashWrite() 先检查地址范围，再操作 FMC。</p>
+        <div class="code-container"><div class="code-header"><span>boot_flash.c · Boot_FlashIsRangeValid() 工程函数</span><button class="copy-btn" data-target="flash-range-code">复制函数</button></div><pre><code id="flash-range-code">static bool Boot_FlashIsRangeValid(uint32_t start_addr,
+                                   uint32_t size)
+{
+    uint32_t end_addr;
+
+    if (size == 0U)
+        return false;
+
+    if (start_addr &lt; BL_FLASH_BASE_ADDR)
+        return false;
+
+    end_addr = start_addr + size - 1U;
+
+    if (end_addr &gt; BL_FLASH_END_ADDR)
+        return false;
+
+    return true;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>boot_flash.c · Boot_FlashErase()/Boot_FlashWrite() 完整实现</span><button class="copy-btn" data-target="flash-operation-code">复制函数</button></div><pre><code id="flash-operation-code">static void Boot_FlashClearFlags(void)
+{
+    fmc_flag_clear(FMC_FLAG_END | FMC_FLAG_OPERR |
+                   FMC_FLAG_WPERR | FMC_FLAG_PGMERR |
+                   FMC_FLAG_PGSERR | FMC_FLAG_RDDERR);
+}
+
+bool Boot_FlashErase(uint32_t start_addr, uint32_t size)
+{
+    uint32_t page_addr;
+    uint32_t end_addr;
+
+    if (!Boot_FlashIsRangeValid(start_addr, size))
+        return false;
+
+    page_addr = start_addr - (start_addr % BL_FLASH_PAGE_SIZE);
+    end_addr = start_addr + size - 1U;
+    end_addr -= end_addr % BL_FLASH_PAGE_SIZE;
+
+    fmc_unlock();
+    Boot_FlashClearFlags();
+
+    while (page_addr &lt;= end_addr)
+    {
+        if (fmc_page_erase(page_addr) != FMC_READY)
+        {
+            fmc_lock();
+            return false;
+        }
+
+        Boot_FlashClearFlags();
+        page_addr += BL_FLASH_PAGE_SIZE;
+    }
+
+    fmc_lock();
+    return true;
+}
+
+bool Boot_FlashWrite(uint32_t start_addr,
+                     const uint8_t *data,
+                     uint32_t size)
+{
+    uint32_t write_addr;
+
+    if ((data == NULL) || !Boot_FlashIsRangeValid(start_addr, size))
+        return false;
+
+    write_addr = start_addr;
+    fmc_unlock();
+    Boot_FlashClearFlags();
+
+    while (((write_addr &amp; 3U) == 0U) &amp;&amp; (size &gt;= 4U))
+    {
+        uint32_t word_data = (uint32_t)data[0] |
+                             ((uint32_t)data[1] &lt;&lt; 8) |
+                             ((uint32_t)data[2] &lt;&lt; 16) |
+                             ((uint32_t)data[3] &lt;&lt; 24);
+
+        if (fmc_word_program(write_addr, word_data) != FMC_READY)
+        {
+            fmc_lock();
+            return false;
+        }
+
+        write_addr += 4U;
+        data += 4;
+        size -= 4U;
+    }
+
+    while (size &gt; 0U)
+    {
+        if (fmc_byte_program(write_addr, *data) != FMC_READY)
+        {
+            fmc_lock();
+            return false;
+        }
+
+        write_addr++;
+        data++;
+        size--;
+    }
+
+    Boot_FlashClearFlags();
+    fmc_lock();
+    return true;
+}</code></pre></div>
+        <p>擦除范围会向页边界扩展，所以调用者不能把包含其他数据的区域传入 Boot_FlashErase()。参数区保存 BootParam_t 时，当前工程先把整页读入 page_cache，再修改参数内容，擦除整页后写回整页，以保留同一页中的回滚元数据。</p>
+        <div class="misconception"><strong>常见误解：只擦除 app_size 就足够。</strong><p>如果 Flash 擦除按页进行，最后一页可能包含范围之外的内容。工程必须明确页边界、缓存策略和区域所有权，不能按字节长度想当然地擦除。</p></div>
+    </div></section>
+
+    <section id="crc" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：CRC32、CRC16 和魔数各自解决什么问题</h2>
+        <p class="section-lead">升级系统中常见三种检查：魔数判断“像不像我们的包”，长度判断“边界是否合理”，CRC 判断“内容是否发生变化”。CRC32 用于参数和固件内容，CRC16 用于通信帧，不能因为都叫 CRC 就混用。</p>
+        <div class="register-grid"><div class="register-cell"><strong>魔数 5A A5 C3 3C</strong><span>快速识别暂存区开头是否符合升级包格式。</span></div><div class="register-cell"><strong>package_size</strong><span>限制接收和安装长度，避免写出 STAGING 或 APP 区。</span></div><div class="register-cell"><strong>Boot_Crc32Calc()</strong><span>计算固件、参数和备份内容的整体一致性。</span></div><div class="register-cell"><strong>Boot_Crc16Calc()</strong><span>用于发送帧解析的通信校验，不等于固件整体 CRC32。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>boot_crc32.c · CRC32/CRC16 工程实现</span><button class="copy-btn" data-target="crc32-code">复制函数</button></div><pre><code id="crc32-code">uint32_t Boot_Crc32Update(uint32_t crc,
+                          const uint8_t *data,
+                          uint32_t size)
+{
+    uint32_t i;
+    uint32_t bit;
+
+    for (i = 0U; i &lt; size; i++)
+    {
+        crc ^= data[i];
+
+        for (bit = 0U; bit &lt; 8U; bit++)
+        {
+            if ((crc &amp; 1U) != 0U)
+                crc = (crc &gt;&gt; 1) ^ 0xEDB88320UL;
+            else
+                crc &gt;&gt;= 1;
+        }
+    }
+
+    return crc;
+}
+
+uint32_t Boot_Crc32Final(uint32_t crc)
+{
+    return crc ^ 0xFFFFFFFFUL;
+}
+
+uint32_t Boot_Crc32Calc(const uint8_t *data,
+                        uint32_t size)
+{
+    return Boot_Crc32Final(
+        Boot_Crc32Update(BOOT_CRC32_INIT,
+                         data,
+                         size));
+}</code></pre></div>
+        <p>Boot_Crc32Calc() 的输入必须包含同样的字节范围。发送端如果对整个文件计算 CRC，而 Bootloader 只对去掉包头后的 APP 计算 CRC，两边即使使用同一个多项式，也会得到不同结果。长度和参与 CRC 的范围必须成为升级协议的一部分。</p>
+    </div></section>
+
+    <section id="protocol" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第七步：APP 如何请求进入 Bootloader</h2>
+        <p class="section-lead">APP 不应直接调用 Boot_JumpToApp() 让自己跳走。正常业务可能正在发送 RS485 应答、写 SD 卡或保存参数。当前工程采用“写升级请求—保存—延迟—系统复位”的方式，让 Bootloader 在复位后统一接管。</p>
+        <div class="flow"><div class="flow-box">BW_COMMAND_UPDATE_REQUEST</div><div class="flow-arrow">→</div><div class="flow-box">bw_update_pending</div><div class="flow-arrow">→</div><div class="flow-box">BOOT_UPDATE_REQUESTED</div><div class="flow-arrow">→</div><div class="flow-box">NVIC_SystemReset</div><div class="flow-arrow">→</div><div class="flow-box">Boot_Task</div></div>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · 升级请求与延迟复位插入片段</span><button class="copy-btn" data-target="app-update-request-code">复制片段</button></div><pre><code id="app-update-request-code">case BW_COMMAND_UPDATE_REQUEST:
+    if (bw_request.content_len != 0U)
+    {
+        bw_send_error();
+    }
+    else
+    {
+        bw_send_ok(bw_request.command);
+        bw_update_pending = 1U;
+    }
+    return 1U;
+
+/* 通信空闲后执行 */
+if (bw_update_pending != 0U)
+{
+    BootParam_t parameter;
+
+    bw_update_pending = 0U;
+
+    if (!Boot_ParamLoad(&amp;parameter))
+        Boot_ParamSetDefault(&amp;parameter);
+
+    parameter.device_id = bw_device_id;
+    parameter.baudrate = bw_get_baudrate();
+    parameter.update_state = BOOT_UPDATE_REQUESTED;
+
+    if (Boot_ParamSave(&amp;parameter))
+    {
+        delay_1ms(50U);
+        NVIC_SystemReset();
+    }
+}</code></pre></div>
+        <div class="callout"><strong>为什么使用 BOOT_UPDATE_REQUESTED</strong>复位后 APP 的 RAM 变量已经不可靠，但参数区中的状态可以告诉 Bootloader：“这次启动是主动升级，不要立即跳回 APP，应当打开升级窗口等待命令”。</div>
+    </div></section>
+
+    <section id="boot-task" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第八步：Boot_Task() 的正常启动与升级启动</h2>
+        <p class="section-lead">Boot_Task() 是 Bootloader 的入口。它先读取参数，再初始化通信。如果没有升级请求，等待 BL_NORMAL_WAIT_MS 后检查 APP；如果有升级请求，就进入 UP_WAIT 状态，等待上位机发送升级命令。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_Task() 工程函数</span><button class="copy-btn" data-target="boot-task-code">复制函数</button></div><pre><code id="boot-task-code">void Boot_Task(void)
+{
+    if (!Boot_ParamLoad(&amp;g_boot_param))
+        Boot_ParamSave(&amp;g_boot_param);
+
+    USART1_Init(g_boot_param.baudrate);
+
+    if (g_boot_param.update_state !=
+        BOOT_UPDATE_REQUESTED)
+    {
+        delay_1ms(BL_NORMAL_WAIT_MS);
+
+        if (Boot_AppIsValid())
+            Boot_JumpToApp();
+
+        g_boot_param.last_error =
+            BOOT_ERROR_APP_INVALID;
+        Boot_ParamSave(&amp;g_boot_param);
+
+        while (1)
+        {
+        }
+    }
+
+    up_sta = UP_WAIT;
+    wait_app = 1U;
+    up_t0 = get_system_ms();
+    bin_t = up_t0;
+    pkg_len = 0U;
+    up_id = (uint16_t)g_boot_param.device_id;
+
+    ask_sta = ASK_IDLE;
+    RS485_Flag = 0U;
+    RS485_Len = 0U;
+
+    RS485_Printf(
+        "wait for update command (10s)......\r\n");
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>普通启动</h3><p>等待短窗口，允许上位机在启动时打断，然后验证 APP 并跳转。</p></div></div><div class="trace-item"><div><h3>升级启动</h3><p>参数状态是 BOOT_UPDATE_REQUESTED，进入 UP_WAIT，等待 0x0502 等升级命令。</p></div></div><div class="trace-item"><div><h3>APP 无效</h3><p>写入 BOOT_ERROR_APP_INVALID 和 fail_count，不盲目跳转到未知地址。</p></div></div></div>
+        <p>启动等待时间要和上位机行为匹配。太短会导致上位机来不及发送升级请求，太长会让正常开机变慢。当前工程使用 BL_NORMAL_WAIT_MS 和 BL_UPDATE_WAIT_MS 两个常量区分普通窗口和升级窗口。</p>
+    </div></section>
+
+    <section id="receive" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第九步：Send_Ask、RAM 缓冲和 STAGING 暂存</h2>
+        <p class="section-lead">Bootloader 不应一边接收 RS485 数据一边覆盖 APP 运行区。当前工程先由 Send_Ask 解析 ASCII 十六进制帧，把通信结果放入 RS485_Buffer；Boot_RxCopy() 复制到 rx_buf，再累积到 pkg_buf，最后一次性写入 BL_STAGING_START_ADDR。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_RxCopy() 工程函数</span><button class="copy-btn" data-target="rx-copy-code">复制函数</button></div><pre><code id="rx-copy-code">static bool Boot_RxCopy(uint16_t *length)
+{
+    uint16_t i;
+    uint16_t count;
+
+    if (RS485_Flag == 0U)
+        return false;
+
+    __disable_irq();
+
+    count = RS485_Len;
+    if (count &gt; BIN_BUF_SIZE)
+        count = BIN_BUF_SIZE;
+
+    for (i = 0U; i &lt; count; i++)
+        rx_buf[i] = RS485_Buffer[i];
+
+    RS485_Flag = 0U;
+    RS485_Len = 0U;
+
+    __enable_irq();
+
+    *length = count;
+    return count &gt; 0U;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_RxBin() 完整接收流程</span><button class="copy-btn" data-target="rx-bin-code">复制函数</button></div><pre><code id="rx-bin-code">static void Boot_RxBin(void)
+{
+    uint16_t len;
+    uint16_t i;
+    uint32_t now;
+    uint32_t erase_len;
+
+    now = get_system_ms();
+
+    if (Boot_RxCopy(&amp;len))
+    {
+        if ((pkg_len + len) &gt; BIN_BUF_SIZE)
+        {
+            g_boot_param.last_error = BOOT_ERROR_RECEIVE_FAILED;
+            g_boot_param.fail_count++;
+            Boot_ParamSave(&amp;g_boot_param);
+            Boot_Err(up_id, CMD_0502);
+            up_sta = UP_WAIT;
+            wait_app = 0U;
+            return;
+        }
+
+        for (i = 0U; i &lt; len; i++)
+            pkg_buf[pkg_len + i] = rx_buf[i];
+
+        pkg_len += len;
+        bin_t = now;
+        return;
+    }
+
+    if (pkg_len == 0U)
+    {
+        if ((uint32_t)(now - bin_t) &gt;= BIN_START_MS)
+        {
+            g_boot_param.last_error = BOOT_ERROR_RECEIVE_FAILED;
+            g_boot_param.fail_count++;
+            Boot_ParamSave(&amp;g_boot_param);
+            Boot_Err(up_id, CMD_0502);
+            up_sta = UP_WAIT;
+            wait_app = 0U;
+        }
+        return;
+    }
+
+    if ((uint32_t)(now - bin_t) &lt; BIN_END_MS)
+        return;
+
+    if (!Boot_BufOk())
+    {
+        g_boot_param.update_state = BOOT_UPDATE_REQUESTED;
+        g_boot_param.last_error = BOOT_ERROR_PACKAGE_INVALID;
+        g_boot_param.fail_count++;
+        Boot_ParamSave(&amp;g_boot_param);
+        Boot_Err(up_id, CMD_0502);
+        up_sta = UP_WAIT;
+        wait_app = 0U;
+        return;
+    }
+
+    erase_len = ((pkg_len + BL_FLASH_PAGE_SIZE - 1U) /
+                 BL_FLASH_PAGE_SIZE) * BL_FLASH_PAGE_SIZE;
+    if (!Boot_FlashErase(BL_STAGING_START_ADDR, erase_len) ||
+        !Boot_FlashWrite(BL_STAGING_START_ADDR, pkg_buf, pkg_len))
+    {
+        g_boot_param.last_error = BOOT_ERROR_RECEIVE_FAILED;
+        g_boot_param.fail_count++;
+        Boot_ParamSave(&amp;g_boot_param);
+        Boot_Err(up_id, CMD_0502);
+        up_sta = UP_WAIT;
+        wait_app = 0U;
+        return;
+    }
+
+    g_boot_param.update_state = BOOT_UPDATE_PACKAGE_READY;
+    g_boot_param.package_size = pkg_len;
+    g_boot_param.package_crc32 =
+        Boot_Crc32Calc(pkg_buf, pkg_len);
+    Boot_ParamSave(&amp;g_boot_param);
+    Boot_Ok(up_id, CMD_0502);
+    up_sta = UP_READY;
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>rx_buf</h3><p>暂存一次收到的通信帧，避免直接在中断共享缓冲上做复杂处理。</p></article><article class="info-card"><h3>pkg_buf</h3><p>在 RAM 中累积当前升级包，检查包头、长度和接收超时。</p></article><article class="info-card"><h3>STAGING</h3><p>接收完整并通过基本检查后才写入 Flash 暂存区，不覆盖正在运行的 APP。</p></article></div>
+        <p>当前工程使用 BIN_BUF_SIZE 作为累积缓冲上限。教学时要明确：这个方案要求升级包大小不能超过 RAM 缓冲容量；如果未来固件大于缓冲区，应改为分块写入 STAGING，并为每个块增加序号、偏移和校验。</p>
+    </div></section>
+
+    <section id="package" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第十步：魔数、长度和暂存区校验</h2>
+        <p class="section-lead">接收完数据并不等于包有效。Boot_PkgOk() 和 Boot_BufOk() 检查包头魔数；Boot_RxBin() 还要检查 pkg_len 不超过缓冲区和 STAGING 区容量。</p>
+        <div class="code-container"><div class="code-header"><span>Bootloader_define.h · 可直接编译的升级包魔数</span><button class="copy-btn" data-target="magic-code">复制定义</button></div><pre><code id="magic-code">#define BL_PACKAGE_MAGIC_SIZE       4U
+#define BL_PACKAGE_MAGIC_BYTE0      0x5AU
+#define BL_PACKAGE_MAGIC_BYTE1      0xA5U
+#define BL_PACKAGE_MAGIC_BYTE2      0xC3U
+#define BL_PACKAGE_MAGIC_BYTE3      0x3CU</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_BufOk() 工程函数</span><button class="copy-btn" data-target="buf-ok-code">复制函数</button></div><pre><code id="buf-ok-code">static bool Boot_BufOk(void)
+{
+    if (pkg_len &lt;= BL_PACKAGE_MAGIC_SIZE)
+        return false;
+
+    if (pkg_buf[0] != BL_PACKAGE_MAGIC_BYTE0)
+        return false;
+    if (pkg_buf[1] != BL_PACKAGE_MAGIC_BYTE1)
+        return false;
+    if (pkg_buf[2] != BL_PACKAGE_MAGIC_BYTE2)
+        return false;
+    if (pkg_buf[3] != BL_PACKAGE_MAGIC_BYTE3)
+        return false;
+
+    return true;
+}</code></pre></div>
+        <p>魔数不是加密，也不是 CRC。它只用于快速识别“这段数据是否具有升级包的外形”。真正安装前仍需要检查 APP 大小、CRC32、向量表和写入后读回结果。</p>
+        <div class="callout warning"><strong>不要把网络/串口收到的长度直接当作 Flash 长度</strong>所有长度都要经过无符号溢出检查、区域上限检查和页擦除长度检查。长度相加时还要防止 pkg_len + length 自身溢出。</div>
+    </div></section>
+
+    <section id="install" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第十一步：安装新 APP 的顺序</h2>
+        <p class="section-lead">安装阶段是最危险的阶段，因为它要擦除正在运行的 APP 区。当前工程先验证暂存包，再备份当前 APP，写入 INSTALLING 状态，擦除 APP 区，写入新 APP，计算 CRC，最后验证向量表。</p>
+        <div class="cause-chain"><div><strong>1. 检查暂存包</strong>魔数存在、长度扣除包头后大于零且不超过 BL_APP_SIZE。</div><div><strong>2. 备份当前 APP</strong>调用 Boot_Rollback_BackupCurrent()，把升级前版本写入 BACKUP 区并保存元数据。</div><div><strong>3. 标记安装中</strong>写入 BOOT_UPDATE_INSTALLING，掉电后 Bootloader 知道上次升级没有完成。</div><div><strong>4. 擦除 APP 区</strong>按 BL_APP_SIZE 擦除运行区，不能越过分区。</div><div><strong>5. 写入新 APP</strong>跳过 4 字节包头，从 STAGING + 4 写到 APP 起始地址。</div><div><strong>6. 写后校验</strong>重新计算 APP CRC32，并调用 Boot_AppIsValid() 检查向量表。</div></div>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_Install() 工程函数</span><button class="copy-btn" data-target="install-code">复制函数</button></div><pre><code id="install-code">static bool Boot_Install(void)
+{
+    uint32_t app_len;
+    const uint8_t *app;
+
+    if (!Boot_PkgOk())
+    {
+        g_boot_param.last_error =
+            BOOT_ERROR_PACKAGE_INVALID;
+        return false;
+    }
+
+    app_len = pkg_len - BL_PACKAGE_MAGIC_SIZE;
+    if ((app_len == 0U) ||
+        (app_len &gt; BL_APP_SIZE))
+    {
+        g_boot_param.last_error =
+            BOOT_ERROR_PACKAGE_INVALID;
+        return false;
+    }
+
+    app = (const uint8_t *)
+           (BL_STAGING_START_ADDR +
+            BL_PACKAGE_MAGIC_SIZE);
+
+    if (!Boot_Rollback_BackupCurrent())
+    {
+        g_boot_param.last_error =
+            BOOT_ERROR_COPY_FAILED;
+        return false;
+    }
+
+    g_boot_param.update_state =
+        BOOT_UPDATE_INSTALLING;
+    Boot_ParamSave(&amp;g_boot_param);
+
+    if (!Boot_FlashErase(BL_APP_START_ADDR,
+                         BL_APP_SIZE))
+        return false;
+
+    if (!Boot_FlashWrite(BL_APP_START_ADDR,
+                         app,
+                         app_len))
+        return false;
+
+    g_boot_param.update_state =
+        BOOT_UPDATE_IDLE;
+    g_boot_param.app_size = app_len;
+    g_boot_param.app_crc32 =
+        Boot_Crc32Calc((const uint8_t *)
+                       BL_APP_START_ADDR,
+                       app_len);
+    g_boot_param.update_count++;
+    g_boot_param.last_error = BOOT_ERROR_NONE;
+    Boot_ParamSave(&amp;g_boot_param);
+
+    return Boot_AppIsValid();
+}</code></pre></div>
+        <p>安装成功后通常执行 NVIC_SystemReset()，让新 APP 从自己的启动路径开始运行，而不是让 Bootloader 继续带着旧的外设状态跳转。安装失败时不能清除失败状态，必须保存 BOOT_UPDATE_FAILED 和 last_error。</p>
+    </div></section>
+
+    <section id="rollback" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第十二步：升级前备份与手动回滚</h2>
+        <p class="section-lead">回滚的关键不是“再写一次旧文件”，而是升级前必须把当前有效 APP 和它的长度、CRC 一起保存。当前工程在参数页偏移 BOOT_ROLLBACK_META_OFFSET 处保存备份元数据。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Rollback.c · BootRollbackMeta_t 工程结构体</span><button class="copy-btn" data-target="rollback-meta-code">复制结构体</button></div><pre><code id="rollback-meta-code">typedef struct
+{
+    uint32_t magic;
+    uint32_t size;
+    uint32_t crc32;
+    uint32_t meta_crc32;
+} BootRollbackMeta_t;
+
+static uint32_t Boot_RollbackMetaCrc(
+    const BootRollbackMeta_t *meta)
+{
+    return Boot_Crc32Calc(
+        (const uint8_t *)meta,
+        (uint32_t)offsetof(
+            BootRollbackMeta_t,
+            meta_crc32));
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Rollback.c · 备份与校验工程函数</span><button class="copy-btn" data-target="rollback-flow-code">复制函数</button></div><pre><code id="rollback-flow-code">bool Boot_Rollback_BackupCurrent(void)
+{
+    BootParam_t parameter;
+    uint32_t size;
+    uint32_t crc32;
+
+    if (!Boot_ParamLoad(&amp;parameter))
+        return false;
+
+    if (!Boot_AppIsValid())
+        return false;
+
+    size = parameter.app_size;
+    if ((size == 0U) ||
+        (size &gt; BL_APP_SIZE) ||
+        (Boot_Crc32Calc(
+             (const uint8_t *)BL_APP_START_ADDR,
+             size) != parameter.app_crc32))
+    {
+        size = BL_APP_SIZE;
+    }
+
+    crc32 = Boot_Crc32Calc(
+        (const uint8_t *)BL_APP_START_ADDR,
+        size);
+
+    if (!Boot_FlashErase(BL_BACKUP_START_ADDR,
+                         BL_BACKUP_SIZE))
+        return false;
+
+    if (!Boot_FlashWrite(BL_BACKUP_START_ADDR,
+                         (const uint8_t *)BL_APP_START_ADDR,
+                         size))
+        return false;
+
+    if (Boot_Crc32Calc(
+            (const uint8_t *)BL_BACKUP_START_ADDR,
+            size) != crc32)
+        return false;
+
+    return Boot_RollbackMetaSave(size, crc32);
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>回滚请求</h3><p>APP 设置 parameter.huigun_flag 等于 BOOT_HUIGUN_REQUEST，保存参数后复位。</p></div></div><div class="trace-item"><div><h3>Bootloader 启动</h3><p>Boot_Rollback_Process() 读取参数，发现请求后加载并检查备份元数据。</p></div></div><div class="trace-item"><div><h3>恢复运行区</h3><p>擦除 BL_APP_START_ADDR，再把 BACKUP 内容写回，写后重新计算 CRC。</p></div></div><div class="trace-item"><div><h3>恢复结果</h3><p>成功清除回滚标志并复位；失败则保存 BOOT_UPDATE_FAILED、BOOT_ERROR_COPY_FAILED 或 BOOT_ERROR_APP_INVALID。</p></div></div></div>
+    </div></section>
+
+    <section id="app-protocol" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第十三步：自定义协议如何连接升级与回滚</h2>
+        <p class="section-lead">协议层不应该直接擦 Flash。它只负责验证命令、保存状态和安排复位；真正的收包、暂存、安装和回滚由 Bootloader 状态机执行。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · 升级与回滚命令插入片段</span><button class="copy-btn" data-target="protocol-command-code">复制片段</button></div><pre><code id="protocol-command-code">#define BW_COMMAND_UPDATE_REQUEST   0x0501U
+#define BW_COMMAND_UPDATE_PREPARE   0x0502U
+#define BW_COMMAND_UPDATE_EXECUTE   0x0503U
+#define BW_COMMAND_ROLLBACK         0x0504U
+
+/* APP 侧：升级请求 */
+if (command == BW_COMMAND_UPDATE_REQUEST)
+{
+    bw_send_ok(command);
+    bw_update_pending = 1U;
+}
+
+/* APP 侧：回滚请求 */
+if (command == BW_COMMAND_ROLLBACK)
+{
+    BootParam_t parameter;
+
+    if (!Boot_ParamLoad(&amp;parameter))
+        bw_send_error();
+    else
+    {
+        parameter.huigun_flag =
+            BOOT_HUIGUN_REQUEST;
+
+        if (!Boot_ParamSave(&amp;parameter))
+            bw_send_error();
+        else
+        {
+            bw_send_ok(command);
+            bw_rollback_pending = 1U;
+        }
+    }
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>0x0501</h3><p>APP 接收请求并进入 Bootloader，实际收包不在 APP 中完成。</p></article><article class="info-card"><h3>0x0502</h3><p>Bootloader 收到固件数据包通知后进入 UP_BIN，接收并写入 STAGING。</p></article><article class="info-card"><h3>0x0503</h3><p>Bootloader 收到安装命令后进入 Boot_Install()，成功则复位启动新 APP。</p></article><article class="info-card"><h3>0x0504</h3><p>APP 保存回滚请求，Bootloader 启动后执行 Boot_Rollback_Process()。</p></article><article class="info-card"><h3>RS485_Printf()</h3><p>输出等待、成功和错误状态，让上位机能看到状态机停在哪一步。</p></article><article class="info-card"><h3>Send_Ask()</h3><p>负责 ASCII 十六进制帧解析和应答生成，不直接接触 Flash 地址。</p></article></div>
+        <p>如果升级命令的成功应答没有发送完成就复位，主机可能认为设备没有响应。因此 APP_Task.c 使用 bw_update_pending，Bootloader 使用 Boot_Ok() 后短暂等待，都是为了把通信收尾和系统动作分开。</p>
+    </div></section>
+
+    <section id="state-machine" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第十四步：用状态机理解 Boot_Update()</h2>
+        <p class="section-lead">升级不是一个瞬间动作，而是一组有先后关系的状态。状态机可以让超时、错误和重试有明确出口。</p>
+        <div class="state-board"><div class="state-card"><strong>UP_OFF</strong><span>升级功能关闭，Bootloader 还没有进入升级流程。</span></div><div class="state-card"><strong>UP_WAIT</strong><span>等待上位机发送升级命令；超过 BL_UPDATE_WAIT_MS 后跳转 APP。</span></div><div class="state-card"><strong>UP_BIN</strong><span>正在接收固件数据，使用 BIN_START_MS 和 BIN_END_MS 判断首包和包尾。</span></div><div class="state-card"><strong>UP_READY</strong><span>完整包已写入 STAGING，等待 CMD_0503 执行安装。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP_Bootloader.c · Boot_Update() 工程函数</span><button class="copy-btn" data-target="state-code">复制函数</button></div><pre><code id="state-code">void Boot_Update(void)
+{
+    uint16_t id;
+    uint16_t cmd;
+    uint8_t type;
+
+    if (up_sta == UP_OFF)
+        return;
+
+    if (up_sta == UP_BIN)
+    {
+        Boot_RxBin();
+        return;
+    }
+
+    if ((up_sta == UP_WAIT) &amp;&amp; (wait_app == 1U))
+    {
+        Boot_Show();
+        if ((uint32_t)(get_system_ms() - up_t0) &gt;= BL_UPDATE_WAIT_MS)
+            Boot_GoApp();
+    }
+
+    Send_Ask((uint16_t)g_boot_param.device_id);
+    if (ask_sta != ASK_PARSE)
+        return;
+
+    id = ask_rx.id;
+    cmd = ask_rx.cmd;
+    type = ask_rx.type;
+    ask_sta = ASK_IDLE;
+
+    if (id == ASK_ID_ALL)
+        id = (uint16_t)g_boot_param.device_id;
+
+    if (type != ASK_TYPE_CMD)
+    {
+        Boot_Err(id, cmd);
+        return;
+    }
+
+    if (cmd == CMD_0502)
+    {
+        up_id = id;
+        wait_app = 0U;
+        Boot_BinInit();
+        up_sta = UP_BIN;
+        return;
+    }
+
+    if (cmd == CMD_0503)
+    {
+        if (up_sta != UP_READY)
+        {
+            Boot_Err(id, CMD_0503);
+            return;
+        }
+
+        Boot_Ok(id, CMD_0503);
+        delay_1ms(5U);
+        if (Boot_Install())
+            NVIC_SystemReset();
+
+        g_boot_param.update_state = BOOT_UPDATE_FAILED;
+        g_boot_param.fail_count++;
+        Boot_ParamSave(&amp;g_boot_param);
+        up_sta = UP_WAIT;
+        wait_app = 0U;
+        return;
+    }
+
+    Boot_Err(id, cmd);
+}</code></pre></div>
+        <p>状态机的价值是把“正在收包”和“等待安装”分开。UP_BIN 时收到的数据进入包缓冲；UP_READY 时不再继续追加数据，而是等待明确的安装命令。这样可以避免一收到最后一帧就自动擦除 APP。</p>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">调试、故障注入与实验验收</h2>
+        <p class="section-lead">Bootloader 的测试不能只验证一次成功升级。必须主动制造坏包、断电、地址错误、CRC 错误和回滚请求，确认失败时设备仍然停在安全路径。</p>
+        <div class="debug-list"><div class="debug-item"><strong>1</strong><div><h3>上电后无法进入 APP</h3><p>读取 BL_APP_START_ADDR 和 BL_APP_START_ADDR + 4，检查栈顶 RAM 范围、复位向量 Thumb 位和 reset_addr 地址范围。</p></div></div><div class="debug-item"><strong>2</strong><div><h3>升级命令没有进入 Bootloader</h3><p>检查 APP 是否写入 BOOT_UPDATE_REQUESTED，Boot_ParamSave() 是否成功，复位前 RS485 应答是否完成。</p></div></div><div class="debug-item"><strong>3</strong><div><h3>收到包但无法进入 UP_READY</h3><p>检查 RS485_Len、RS485_Flag、BIN_START_MS、BIN_END_MS、BIN_BUF_SIZE 和 BL_PACKAGE_MAGIC_BYTE0..3。</p></div></div><div class="debug-item"><strong>4</strong><div><h3>安装后 APP 启动失败</h3><p>检查是否跳过 4 字节包头、APP 大小是否超过 BL_APP_SIZE、写后 CRC 和 Boot_AppIsValid() 是否通过。</p></div></div><div class="debug-item"><strong>5</strong><div><h3>掉电后参数状态混乱</h3><p>检查 BootParam_t 的 param_crc32、参数页擦除缓存、BOOT_UPDATE_INSTALLING 和 last_error。</p></div></div><div class="debug-item"><strong>6</strong><div><h3>回滚后仍然无法启动</h3><p>检查 BootRollbackMeta_t 的 magic、size、crc32、meta_crc32，以及 BACKUP 区写后校验。</p></div></div></div>
+        <div class="exercise-board"><div><span class="level-badge">实验 1</span><h3>向量表判断</h3><p>读取 APP 起始两个字，分别构造合法栈、错误栈、错误复位地址和 Thumb 位为 0 的数据。</p><strong>验收：</strong>Boot_AppIsValid() 能区分四类结果。</div><div><span class="level-badge">实验 2</span><h3>正常升级</h3><p>发送 0x0501 请求、0x0502 数据包和 0x0503 安装命令，观察 UP_WAIT、UP_BIN、UP_READY。</p><strong>验收：</strong>新 APP 启动，update_count 增加。</div><div><span class="level-badge">实验 3</span><h3>坏包拒绝</h3><p>修改魔数、截断包尾或改变一个字节，观察 BOOT_ERROR_PACKAGE_INVALID 和失败应答。</p><strong>验收：</strong>APP 运行区不被擦除。</div><div><span class="level-badge">实验 4</span><h3>安装中断</h3><p>在擦除 APP 区或写入过程中断电，再次上电读取 update_state 和 last_error。</p><strong>验收：</strong>Bootloader 不跳转未知 APP，进入安全处理路径。</div><div><span class="level-badge">实验 5</span><h3>手动回滚</h3><p>发送 BW_COMMAND_ROLLBACK，让 Bootloader 把 BACKUP 区恢复到 APP 区。</p><strong>验收：</strong>旧 APP CRC 正确，回滚标志清除，复位后可以启动。</div></div>
+        <div class="quiz"><h3>自测：为什么升级前要先备份当前 APP，而不是收到新包后直接擦写运行区？</h3><button class="quiz-option">A. 因为掉电或写入失败时需要使用 BACKUP 区恢复最近一次有效 APP</button><button class="quiz-option">B. 因为 Flash 只能保存两个程序名称</button><button class="quiz-option">C. 因为 CRC32 只能对备份区计算</button><div class="quiz-answer">答案：A。备份区提供了一个可恢复版本，参数区记录备份长度和 CRC，安装失败或手动回滚时可以把它写回 APP 区。</div></div>
+    </div></section>
+</main>
+<div class="callout" style="max-width:1100px;margin:0 auto 28px"><strong>四课完成</strong>RTC 提供时间，SD/FATFS 保存数据，低功耗负责状态切换，Bootloader 负责固件生命周期：<a href="../../00_课程总览/HTML/index.html">返回课程总览</a>。</div>
+<footer class="footer">GD32 Bootloader 与升级流程 · 依据 081501 工程重新组织 · 不包含 PID、电机和其他电赛扩展</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

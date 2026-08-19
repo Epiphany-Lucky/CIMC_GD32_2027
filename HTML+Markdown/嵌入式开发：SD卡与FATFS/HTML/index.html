@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发：SD 卡与 FATFS 文件系统</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="sd-fatfs">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">SD 卡与 FATFS 文件系统</h1>
+    <p class="subtitle">从 SDIO 物理块，到可以保存配置、日志和采样记录的文件</p>
+    <div class="course-meta"><span class="pill">GD32F470VE</span><span class="pill">SDIO 4-bit</span><span class="pill">512 字节扇区</span><span class="pill">FatFs</span></div>
+</div></header>
+<nav class="top-nav"><ul>
+    <li><a class="active" href="#goal">学习目标</a></li>
+    <li><a href="#from-zero">从零理解</a></li>
+    <li><a href="#layers">五层结构</a></li>
+    <li><a href="#sdio">SDIO 初始化</a></li>
+    <li><a href="#sector">扇区读写</a></li>
+    <li><a href="#diskio">diskio 适配</a></li>
+    <li><a href="#fatfs">FatFs API</a></li>
+    <li><a href="#application">应用层</a></li>
+    <li><a href="#logging">日志任务</a></li>
+    <li><a href="#debug">调试验收</a></li>
+</ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">系统工程扩展 · SD/FATFS 第二课</p>
+        <h2>SD 卡不是“插上就能保存字符串”，文件系统也不是“调用一个函数就自动可靠”。</h2>
+        <p>本课依据 <span class="inline-code">081501/APP/Driver/TF</span>、<span class="inline-code">081501/APP/Function/APP_TF.c</span> 和工程自带 FatFs 重新编写。我们从 GD32 SDIO 外设开始，经过 SD 卡块读写、<span class="inline-code">diskio</span> 适配层和 FatFs，再进入 <span class="inline-code">APP_TF_Init()</span>、<span class="inline-code">APP_TF_Write()</span>、<span class="inline-code">TF_Save3()</span> 和 <span class="inline-code">APP_TF_RecordTask()</span>。</p>
+        <div class="callout success"><strong>本课的最终闭环</strong>ADC 或业务数据进入 RAM，应用层将它格式化成一条记录，FatFs 把记录交给文件对象，<span class="inline-code">diskio</span> 把逻辑扇区转换成 SDIO 块传输，最后在 SD 卡中形成可读取的配置文件或日志文件。</div>
+        <div class="callout" style="margin-top:14px"><strong>前置课程</strong>RTC 负责提供文件名和日志时间：<a href="../../嵌入式开发：RTC/HTML/index.html">返回《RTC 实时时钟与时间管理》</a>。</div>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：SD 卡像仓库，FATFS 像仓库管理员</h2>
+        <p class="section-lead">初学者容易把 SD 卡、文件系统和文件混成一个概念。可以先把 SD 卡想成一座只有编号货架的仓库：底层只能说“把第 31 号货架读出来”或“把第 50 号货架写回去”。人类更习惯说“打开 log.txt，追加一行数据”。FATFS 就是仓库管理员，它负责把文件名、目录、文件偏移量转换成一个个物理扇区的读写请求。</p>
+        <div class="analogy-card"><strong>三种语言之间的翻译</strong><p>SDIO 只认识时钟、命令、数据线和块传输；<span class="inline-code">diskio</span> 把 FatFs 的逻辑扇区请求翻译成 SDIO 驱动调用；FatFs 认识目录、文件、文件指针和文件属性；应用层只需要组织“配置内容”或“采样记录”。每一层都只应该使用下一层提供的接口。</p></div>
+        <div class="term-grid"><div class="term-card"><strong>物理块/扇区</strong><span>存储介质真正读写的固定单位。本工程使用 <span class="inline-code">TF_SD_BLOCK_SIZE = 512</span> 字节。</span></div><div class="term-card"><strong>文件</strong><span>由文件系统维护的连续或非连续数据集合，应用通过路径和文件对象访问。</span></div><div class="term-card"><strong>记录</strong><span>应用层的一行采样数据、一个配置项或一条日志，不一定等于一个扇区。</span></div></div>
+        <h3>1. 为什么不能直接把文件名交给 SDIO</h3>
+        <p>SD 卡硬件没有“文件名”这个概念。文件名存放在 FAT 文件系统的目录项中，文件内容还可能被分散到多个簇。应用调用 <span class="inline-code">f_open("0:/LOG.TXT", ...)</span> 时，FatFs 要先读取目录、找到文件起始簇，再根据文件指针计算下一个数据簇，最后才向 <span class="inline-code">disk_read()</span> 或 <span class="inline-code">disk_write()</span> 发出扇区请求。</p>
+        <h3>2. 为什么本课要同时讲原始读写和文件读写</h3>
+        <p><span class="inline-code">SD_Read()</span> 和 <span class="inline-code">SD_Write()</span> 可以帮助你理解“地址、扇区和读改写”；FatFs 可以帮助你完成配置文件和日志文件。只会文件 API，遇到挂载失败时找不到底层原因；只会原始块读写，又无法高效管理多个文件。真正的工程需要两者分层配合。</p>
+        <div class="misconception"><strong>常见误解：<span class="inline-code">f_write()</span> 返回成功，数据就已经绝对安全。</strong><p>还要检查实际写入字节数、调用 <span class="inline-code">f_sync()</span> 或 <span class="inline-code">f_close()</span>，并处理拔卡、掉电、写保护和文件系统错误。应用层的“成功”必须定义清楚：是数据进入缓存，还是已经同步到介质。</p></div>
+    </div></section>
+
+    <section id="layers" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">五层结构：从引脚一直追到日志文件</h2>
+        <p class="section-lead">当前工程的 SD/FATFS 路径不是一个大函数，而是五层相互连接的模块。排错时应沿着这条路径逐层确认，而不是直接怀疑 FatFs。</p>
+        <div class="cause-chain"><div><strong>第 1 层：SDIO 外设</strong>——GD32 配置 SDIO 时钟、CMD、CLK、D0-D3 和 DMA/轮询传输。</div><div><strong>第 2 层：SD 卡驱动</strong>——<span class="inline-code">sd_init()</span>、<span class="inline-code">sd_block_read()</span> 和 <span class="inline-code">sd_block_write()</span> 负责识别卡、选择卡和传输块。</div><div><strong>第 3 层：diskio 适配</strong>——<span class="inline-code">disk_initialize()</span>、<span class="inline-code">disk_read()</span>、<span class="inline-code">disk_write()</span> 和 <span class="inline-code">disk_ioctl()</span> 为 FatFs 提供统一磁盘接口。</div><div><strong>第 4 层：FatFs 文件系统</strong>——<span class="inline-code">f_mount()</span>、<span class="inline-code">f_open()</span>、<span class="inline-code">f_read()</span> 和 <span class="inline-code">f_write()</span> 管理目录和文件。</div><div><strong>第 5 层：应用层</strong>——<span class="inline-code">APP_TF_Init()</span>、<span class="inline-code">APP_TF_Write()</span>、<span class="inline-code">TF_Save3()</span> 和 <span class="inline-code">APP_TF_RecordTask()</span> 决定保存什么、何时保存和文件如何命名。</div></div>
+        <div class="source-map"><span>sdcard.c：SDIO 物理传输</span><span>TF.c：扇区、FatFs、文件引擎</span><span>ff.c：FAT 文件系统实现</span><span>APP_TF.c：配置与日志业务</span><span>RTC.c：时间和文件名</span><span>RS485：状态与错误反馈</span></div>
+        <div class="code-container"><div class="code-header"><span>完整数据流 · 从 ADC 到文件</span><button class="copy-btn" data-target="sd-data-flow">复制代码</button></div><pre><code id="sd-data-flow">ADC_PC0_Task() / ADC_PC1_Task()
+            ↓
+      bw_channel_data.channel[]
+            ↓
+      TF_Save3(ch0, ch1, ch2)
+            ↓
+      APP_TF_StoreMake("%.3f|%.3f|%.3f")
+            ↓
+      APP_TF_Write(...) → TF_ManagedWrite(...)
+            ↓
+      f_write() → disk_write() → sd_block_write()
+            ↓
+          SD 卡文件</code></pre></div>
+        <div class="callout"><strong>阅读方法</strong>看到一个文件 API 时，继续问三个问题：它最终会调用哪个 <span class="inline-code">diskio</span> 函数？一次请求对应多少个 512 字节扇区？调用者是否检查了实际写入长度、同步结果和错误码？</div>
+    </div></section>
+
+    <section id="sdio" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：GD32 SDIO 初始化</h2>
+        <p class="section-lead">SD 卡初始化不是“打开一个 GPIO”这么简单。主机需要先配置 SDIO 时钟和 GPIO，再让卡上电、响应命令、返回 CID/CSD 等信息，最后选择卡并协商总线宽度。工程最终切换到 4 位总线和轮询传输模式。</p>
+        <div class="flow"><div class="flow-box">RCU/GPIO</div><div class="flow-arrow">→</div><div class="flow-box">SDIO 上电</div><div class="flow-arrow">→</div><div class="flow-box">识别 CID/CSD</div><div class="flow-arrow">→</div><div class="flow-box">选择 RCA</div><div class="flow-arrow">→</div><div class="flow-box">4-bit + polling</div></div>
+        <div class="code-container"><div class="code-header"><span>sdcard.c · sd_init() 的教学重写</span><button class="copy-btn" data-target="sd-init-code">复制代码</button></div><pre><code id="sd-init-code">sd_error_enum sd_init(void)
+{
+    sd_error_enum status;
+
+    /* 1. 配置 SDIO 相关时钟、GPIO 和 DMA/传输环境 */
+    rcu_config();
+    gpio_config();
+    sdio_deinit();
+
+    /* 2. 配置工作电压并让 SD 卡进入可识别状态 */
+    status = sd_power_on();
+    if (status != SD_OK)
+        return status;
+
+    /* 3. 获取卡的 CID、CSD 等能力信息 */
+    status = sd_card_init();
+    if (status != SD_OK)
+        return status;
+
+    /* 4. 后续传输使用正常工作时钟和初始 1-bit 总线 */
+    sdio_clock_config(SDIO_SDIOCLKEDGE_RISING,
+                      SDIO_CLOCKBYPASS_DISABLE,
+                      SDIO_CLOCKPWRSAVE_DISABLE,
+                      SD_CLK_DIV_TRANS);
+    sdio_bus_mode_set(SDIO_BUSMODE_1BIT);
+    sdio_hardware_clock_disable();
+    return SD_OK;
+}</code></pre></div>
+        <p>底层 <span class="inline-code">sd_init()</span> 完成卡识别后，项目的 <span class="inline-code">TF_Init()</span> 才会进一步读取容量、选择卡、检查卡状态，并把总线切到 4 位模式。也就是说，“SDIO 初始化成功”和“FatFs 已经挂载成功”是两个不同的阶段。</p>
+        <div class="code-container"><div class="code-header"><span>TF.c · TF_Init() 的应用驱动边界</span><button class="copy-btn" data-target="tf-init-code">复制代码</button></div><pre><code id="tf-init-code">uint8_t TF_Init(void)
+{
+    sd_error_enum status;
+    sd_card_info_struct card_info;
+    uint32_t card_status;
+
+    s_sd_initialized = 0U;
+    s_card_sector_count = 0UL;
+    s_last_error = TF_ERROR_NOT_READY;
+
+    status = sd_init();
+    if (status == SD_OK)
+        status = sd_card_information_get(&amp;card_info);
+    if (status == SD_OK)
+        s_card_sector_count = card_info.card_capacity / TF_SD_BLOCK_SIZE;
+    if (status == SD_OK)
+        status = sd_card_select_deselect(card_info.card_rca);
+    if (status == SD_OK)
+        status = sd_cardstatus_get(&amp;card_status);
+
+    if (status != SD_OK)
+        return 0U;
+
+    if (sd_bus_mode_config(SDIO_BUSMODE_4BIT) != SD_OK)
+        return 0U;
+    if (sd_transfer_mode_config(SD_POLLING_MODE) != SD_OK)
+        return 0U;
+
+    s_sd_initialized = 1U;
+    s_last_error = TF_OK;
+    return 1U;
+}</code></pre></div>
+        <div class="callout warning"><strong>硬件排查优先级</strong>如果 <span class="inline-code">sd_init()</span> 都没有成功，先检查卡座供电、CMD/CLK/D0-D3 连接、上拉、电平和时钟；不要先修改 <span class="inline-code">f_open()</span> 的路径字符串。</div>
+    </div></section>
+
+    <section id="sector" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：512 字节扇区与读改写</h2>
+        <p class="section-lead">本工程把 SD 卡块大小定义为 <span class="inline-code">TF_SD_BLOCK_SIZE = 512UL</span>。当应用要读取 20 个字节时，底层不能只向卡请求 20 个任意位置的字节，而是先确定它位于哪个扇区、扇区内偏移是多少，再读取整个 512 字节块。</p>
+        <div class="formula"><strong>字节地址换算</strong><span>sector = address ÷ 512；offset = address mod 512；本次可处理字节数 = 512 − offset</span></div>
+        <div class="grid grid-3"><article class="info-card"><h3>整扇区读</h3><p>直接调用 <span class="inline-code">sd_block_read()</span>，把一个 512 字节块放入缓冲区。</p></article><article class="info-card"><h3>跨扇区读</h3><p>先读当前扇区剩余部分，再递增地址和缓冲区指针，继续读取下一个扇区。</p></article><article class="info-card"><h3>非整扇区写</h3><p>先把整个扇区读入 <span class="inline-code">s_sector_buffer</span>，修改目标范围，再把完整扇区写回去。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>TF.c · SD_Read() 的地址拆分</span><button class="copy-btn" data-target="sd-read-code">复制代码</button></div><pre><code id="sd-read-code">uint8_t SD_Read(uint32_t address, uint8_t *data, uint32_t size)
+{
+    uint32_t sector;
+    uint32_t offset;
+    uint32_t chunk;
+
+    if ((data == NULL) &amp;&amp; (size != 0UL))
+        return 0U;
+    if (tf_ensure_initialized() == 0U)
+        return 0U;
+
+    while (size != 0UL)
+    {
+        sector = address / TF_SD_BLOCK_SIZE;
+        offset = address % TF_SD_BLOCK_SIZE;
+        chunk = TF_SD_BLOCK_SIZE - offset;
+        if (chunk &gt; size)
+            chunk = size;
+
+        if (tf_read_sector(sector, s_sector_buffer) == 0U)
+            return 0U;
+        memcpy(data, &amp;s_sector_buffer[offset], chunk);
+
+        address += chunk;
+        data += chunk;
+        size -= chunk;
+    }
+    return 1U;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>TF.c · SD_Write() 的读改写模型</span><button class="copy-btn" data-target="sd-write-code">复制代码</button></div><pre><code id="sd-write-code">uint8_t SD_Write(uint32_t address,
+                const uint8_t *data, uint32_t size)
+{
+    uint32_t sector;
+    uint32_t offset;
+    uint32_t chunk;
+
+    while (size != 0UL)
+    {
+        sector = address / TF_SD_BLOCK_SIZE;
+        offset = address % TF_SD_BLOCK_SIZE;
+        chunk = TF_SD_BLOCK_SIZE - offset;
+        if (chunk &gt; size)
+            chunk = size;
+
+        /* 保留目标范围外的数据，不能直接覆盖整个扇区 */
+        if (tf_read_sector(sector, s_sector_buffer) == 0U)
+            return 0U;
+        memcpy(&amp;s_sector_buffer[offset], data, chunk);
+        if (tf_write_sector(sector, s_sector_buffer) == 0U)
+            return 0U;
+
+        address += chunk;
+        data += chunk;
+        size -= chunk;
+    }
+    return 1U;
+}</code></pre></div>
+        <div class="misconception"><strong>常见误解：SD 卡可以像 RAM 一样按任意字节直接覆盖。</strong><p>SD 卡的底层传输以块为单位。直接写一个小片段时，如果不先保留同一扇区其他字节，就会把相邻数据一并改掉。文件系统会进一步处理簇和目录，但底层边界仍然存在。</p></div>
+    </div></section>
+
+    <section id="diskio" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：diskio 如何把 FatFs 接到 SDIO</h2>
+        <p class="section-lead">FatFs 不知道 GD32 的 SDIO 寄存器，也不应该知道。它只要求底层提供一组标准磁盘函数：初始化、状态查询、按逻辑扇区读取、按逻辑扇区写入和控制信息查询。当前工程在 <span class="inline-code">TF.c</span> 中实现这些函数，替代 FatFs 目录中的占位适配。</p>
+        <div class="code-container"><div class="code-header"><span>TF.c · disk_read()/disk_write() 的接口模型</span><button class="copy-btn" data-target="diskio-code">复制代码</button></div><pre><code id="diskio-code">DRESULT disk_read(BYTE drive, BYTE *buffer,
+                  DWORD sector, BYTE count)
+{
+    BYTE index;
+
+    if ((drive != 0U) || (buffer == NULL) || (count == 0U))
+        return RES_PARERR;
+    if (tf_ensure_initialized() == 0U)
+        return RES_NOTRDY;
+
+    for (index = 0U; index &lt; count; index++)
+    {
+        if (tf_read_sector((uint32_t)sector + index,
+                           &amp;buffer[(uint32_t)index * 512U]) == 0U)
+            return RES_ERROR;
+    }
+    return RES_OK;
+}
+
+DRESULT disk_write(BYTE drive, const BYTE *buffer,
+                   DWORD sector, BYTE count)
+{
+    /* 参数检查、初始化检查和按扇区写入与 disk_read 对称 */
+    return RES_OK;
+}</code></pre></div>
+        <div class="register-grid"><div class="register-cell"><strong>drive</strong><span>逻辑盘符，本工程只接受 0，对应路径中的 <span class="inline-code">0:/</span>。</span></div><div class="register-cell"><strong>sector</strong><span>FatFs 传入的逻辑扇区编号，不是字节地址。</span></div><div class="register-cell"><strong>count</strong><span>连续读写的扇区数量，缓冲区大小应为 <span class="inline-code">count × 512</span>。</span></div><div class="register-cell"><strong>disk_ioctl</strong><span>返回扇区总数、扇区大小和擦除块信息。</span></div></div>
+        <p>路径中的 <span class="inline-code">0:/</span> 不是 Windows 路径，也不是 SD 卡上的真实目录字符串。它是 FatFs 的逻辑盘符表示。FatFs 根据这个逻辑盘符调用 <span class="inline-code">disk_read()</span>，而 <span class="inline-code">disk_read()</span> 再根据扇区编号计算 SDIO 需要的字节地址。启动阶段的 <span class="inline-code">disk_initialize()</span> 则负责把逻辑盘的就绪状态交给 FatFs。</p>
+        <div class="code-container"><div class="code-header"><span>TF.c · FatFs 时间戳适配</span><button class="copy-btn" data-target="fattime-code">复制代码</button></div><pre><code id="fattime-code">DWORD get_fattime(void)
+{
+    uint16_t year = s_fat_time_hint.year;
+
+    if (year &lt; 1980U)
+        year = 1980U;
+    if (year &gt; 2107U)
+        year = 2107U;
+
+    return ((DWORD)(year - 1980U) &lt;&lt; 25)
+         | ((DWORD)(s_fat_time_hint.month &amp; 0x0FU) &lt;&lt; 21)
+         | ((DWORD)(s_fat_time_hint.day &amp; 0x1FU) &lt;&lt; 16)
+         | ((DWORD)(s_fat_time_hint.hour &amp; 0x1FU) &lt;&lt; 11)
+         | ((DWORD)(s_fat_time_hint.minute &amp; 0x3FU) &lt;&lt; 5)
+         | ((DWORD)(s_fat_time_hint.second / 2U) &amp; 0x1FU);
+}</code></pre></div>
+        <p>FatFs 的目录时间格式与 RTC 的年月日时分秒不是同一布局。<span class="inline-code">get_fattime()</span> 负责把应用层的时间提示压缩为 FAT 目录项使用的位域。它解决的是“文件属性记录什么时间”，不改变文件内容中的日志时间。</p>
+    </div></section>
+
+    <section id="fatfs" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：挂载文件系统与使用 FatFs API</h2>
+        <p class="section-lead">SDIO 能读写块，并不代表文件系统已经准备好。FatFs 首先要创建或接收一个 <span class="inline-code">FATFS</span> 工作对象，然后用 <span class="inline-code">f_mount()</span> 挂载逻辑盘。挂载成功后，才能打开路径、读取文件或创建目录。</p>
+        <div class="flow"><div class="flow-box">TF_Init()</div><div class="flow-arrow">→</div><div class="flow-box">f_mount()</div><div class="flow-arrow">→</div><div class="flow-box">f_opendir("0:/")</div><div class="flow-arrow">→</div><div class="flow-box">f_open()</div><div class="flow-arrow">→</div><div class="flow-box">f_read/f_write</div></div>
+        <div class="code-container"><div class="code-header"><span>TF.c · TF_ManagedInit() 的教学模型</span><button class="copy-btn" data-target="fatfs-mount-code">复制代码</button></div><pre><code id="fatfs-mount-code">uint8_t TF_ManagedInit(void)
+{
+    FRESULT result;
+
+    TF_FileEngineCloseAll();
+    memset(s_managed_targets, 0, sizeof(s_managed_targets));
+    s_managed_ready = 0U;
+
+    if (TF_Init() == 0U)
+        return 0U;
+
+    result = f_mount(0U, &amp;s_file_system);
+    if (result != FR_OK)
+    {
+        tf_set_fs_error(result);
+        return 0U;
+    }
+
+    result = f_opendir(&amp;root, "0:/");
+    if (result != FR_OK)
+    {
+        f_mount(0U, NULL);
+        tf_set_fs_error(result);
+        return 0U;
+    }
+
+    s_managed_ready = 1U;
+    return 1U;
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>挂载</h3><p><span class="inline-code">f_mount()</span> 建立逻辑盘与工作对象之间的关系。挂载失败时不能继续假设文件路径有效。</p></article><article class="info-card"><h3>打开</h3><p><span class="inline-code">f_open()</span> 根据访问标志读取已有文件、创建新文件或覆盖文件。</p></article><article class="info-card"><h3>关闭</h3><p><span class="inline-code">f_close()</span> 结束文件对象生命周期；写文件前还应根据可靠性要求调用 <span class="inline-code">f_sync()</span>。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>FatFs · 固定路径文件的完整读写模型</span><button class="copy-btn" data-target="fatfs-file-code">复制代码</button></div><pre><code id="fatfs-file-code">uint8_t TF_FileWriteAll(const char *path,
+                        const void *data, uint16_t size)
+{
+    FIL file;
+    FRESULT result;
+    UINT written = 0U;
+
+    if ((path == NULL) || ((data == NULL) &amp;&amp; (size != 0U)))
+        return 0U;
+
+    result = f_open(&amp;file, path, FA_CREATE_ALWAYS | FA_WRITE);
+    if (result != FR_OK)
+        return 0U;
+
+    result = f_write(&amp;file, data, size, &amp;written);
+    if ((result != FR_OK) || (written != size))
+    {
+        f_close(&amp;file);
+        return 0U;
+    }
+
+    if (f_sync(&amp;file) != FR_OK)
+    {
+        f_close(&amp;file);
+        return 0U;
+    }
+    return (f_close(&amp;file) == FR_OK) ? 1U : 0U;
+}</code></pre></div>
+        <div class="callout warning"><strong>访问标志要看清楚</strong><span class="inline-code">FA_CREATE_ALWAYS | FA_WRITE</span> 会把已有文件截断后重新写入；追加日志不能误用这个标志，否则每次写入都会把旧内容清空。追加写、覆盖写和更新某个键值，应由应用层明确选择。</div>
+    </div></section>
+
+    <section id="application" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：APP_TF_Init() 把存储能力交给应用层</h2>
+        <p class="section-lead">底层驱动只负责“卡能不能读写”和“文件 API 能否执行”。应用层还要规定初始化后创建哪些文件、设备 ID 放在哪里、配置什么时候同步、错误如何向外报告。当前工程由 <span class="inline-code">APP_TF_Init()</span> 完成这些工作。</p>
+        <div class="code-container"><div class="code-header"><span>APP_TF.c · APP_TF_Init() 的教学模型</span><button class="copy-btn" data-target="app-tf-init-code">复制代码</button></div><pre><code id="app-tf-init-code">APP_TF_Result_t APP_TF_Init(void)
+{
+    APP_TF_Result_t result;
+    uint16_t device_id;
+
+    APP_TF_Ready = 0U;
+    APP_TF_Recording = 0U;
+
+    /* 初始化 SDIO、SD 卡并挂载 FatFs */
+    if (TF_ManagedInit() == 0U)
+    {
+        result = TF_GetLastError();
+        if (result == APP_TF_OK)
+            result = APP_TF_ERROR_STORAGE;
+        TF_Init_Result(result);
+        return result;
+    }
+
+    /* 创建默认配置/日志文件，并读取设备 ID */
+    result = APP_TF_CreateDefaultFiles();
+    if (result != APP_TF_OK)
+        return result;
+
+    device_id = ID_Read_SD();
+    if (device_id != TF_ID_INVALID)
+        APP_TF_NameContext.device_id = device_id;
+
+    APP_TF_Ready = 1U;
+    APP_TF_Recording = 1U;
+    APP_TF_SaveConfig();
+    TF_Init_Result(APP_TF_OK);
+    return APP_TF_OK;
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>未就绪</h3><p><span class="inline-code">APP_TF_Ready = 0</span>，所有周期写入都必须停止，避免不断访问失败的 SD 卡。</p></div></div><div class="trace-item"><div><h3>存储就绪</h3><p><span class="inline-code">TF_ManagedInit()</span> 成功后，逻辑盘挂载完成，应用才可以创建目录和文件。</p></div></div><div class="trace-item"><div><h3>恢复业务</h3><p>读取设备 ID、把 Flash 恢复出的变比和阈值写入配置文件，再让应用进入记录状态。</p></div></div><div class="trace-item"><div><h3>向外报告</h3><p><span class="inline-code">TF_Init_Result()</span> 使用 <span class="inline-code">RS485_Printf()</span> 输出 <span class="inline-code">TF OK</span> 或错误名称。</p></div></div></div>
+        <p>初始化成功不能只看一个布尔值。工程还要维护 <span class="inline-code">TF_Error_t</span>，把 <span class="inline-code">FR_NOT_READY</span>、<span class="inline-code">FR_DISK_ERR</span>、<span class="inline-code">FR_INVALID_NAME</span>、<span class="inline-code">FR_WRITE_PROTECTED</span> 等文件系统错误映射为应用能理解的 <span class="inline-code">TF_ERROR_NOT_READY</span>、<span class="inline-code">TF_ERROR_DATA</span>、<span class="inline-code">TF_ERROR_NAME</span> 和 <span class="inline-code">TF_ERROR_FULL</span>。</p>
+    </div></section>
+
+    <section id="naming" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：RTC 如何参与文件夹和文件命名</h2>
+        <p class="section-lead">文件名不只是显示文字，它决定了数据是否容易检索、是否会被覆盖以及达到数量上限后如何轮换。工程先从 RTC 读取年月日时分秒，再写入 <span class="inline-code">APP_TF_NameContext</span>，最后由文件名生成函数选择规则。</p>
+        <div class="signal-strip"><div><strong>固定</strong><span>DATA.TXT</span></div><div><strong>日期</strong><span>DATA20260818.TXT</span></div><div><strong>时间</strong><span>DATA20260818143000.TXT</span></div><div><strong>序号</strong><span>DATA0003.TXT</span></div><div><strong>设备 ID</strong><span>ID1001.TXT</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP_TF.c · APP_TF_MakeFileName() 的教学模型</span><button class="copy-btn" data-target="file-name-code">复制代码</button></div><pre><code id="file-name-code">static uint8_t APP_TF_MakeFileName(uint8_t rule,
+                                   uint32_t sequence,
+                                   char *output,
+                                   uint16_t output_size)
+{
+    TF_Time_t *time = &amp;APP_TF_NameContext.time;
+    int length = -1;
+
+    switch (rule)
+    {
+    case APP_TF_NAME_1_FIXED:
+        length = snprintf(output, output_size, "DATA.TXT");
+        break;
+    case APP_TF_NAME_2_DATE:
+        length = snprintf(output, output_size,
+                          "DATA%04u%02u%02u.TXT",
+                          time-&gt;year, time-&gt;month, time-&gt;day);
+        break;
+    case APP_TF_NAME_3_DATETIME:
+        length = snprintf(output, output_size,
+                          "DATA%04u%02u%02u%02u%02u%02u.TXT",
+                          time-&gt;year, time-&gt;month, time-&gt;day,
+                          time-&gt;hour, time-&gt;minute, time-&gt;second);
+        break;
+    case APP_TF_NAME_4_SEQUENCE:
+        length = snprintf(output, output_size,
+                          "DATA%04lu.TXT", (unsigned long)sequence);
+        break;
+    default:
+        break;
+    }
+    return (uint8_t)((length &gt;= 0) &amp;&amp; ((uint32_t)length &lt; output_size));
+}</code></pre></div>
+        <p>文件夹命名也采用同样思路，工程将这部分职责集中在 <span class="inline-code">APP_TF_MakeFolderName()</span>：可以固定为 <span class="inline-code">0:/DATA</span>，也可以按日期生成 <span class="inline-code">0:/20260818</span>，还可以结合设备 ID、通道号和序号。注意路径缓冲区有长度上限，<span class="inline-code">snprintf()</span> 返回的字符数必须和 <span class="inline-code">output_size</span> 比较，不能让路径溢出覆盖其他 RAM。</p>
+        <div class="callout"><strong>和 RTC 课的连接</strong>RTC 提供“现在是什么时间”，SD/FATFS 应用决定“用这个时间怎样组织文件”。如果 RTC 尚未校时，日期文件名和日志时间都会错误，所以 SD 初始化顺序应放在 RTC 之后或明确处理未校时状态。</div>
+    </div></section>
+
+    <section id="logging" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第七步：三通道采样日志与任务调度</h2>
+        <p class="section-lead">当前工程的应用示例是每隔 1 秒把三路业务数据写成一条文本记录。这个任务把前面课程的 ADC、RTC、SysTick、FatFs 和 RS485 错误处理连接在一起。</p>
+        <div class="code-container"><div class="code-header"><span>APP_TF.c · TF_Save3() 的教学重写</span><button class="copy-btn" data-target="save3-code">复制代码</button></div><pre><code id="save3-code">APP_TF_Result_t TF_Save3(float ch0, float ch1, float ch2)
+{
+    /* 先在 RAM 中组装一行文本 */
+    if (APP_TF_StoreMake("%.3f|%.3f|%.3f",
+                         ch0, ch1, ch2) == 0U)
+        return APP_TF_ERROR_OVERFLOW;
+
+    /* 日期时间命名；每个文件最多 10 条数据 */
+    return APP_TF_Write(APP_TF_NAME_1_FIXED,
+                        1U,
+                        0U,
+                        APP_TF_NAME_3_DATETIME,
+                        10U,
+                        TF_WRITE_APPEND,
+                        NULL,
+                        "ch0|ch1|ch2");
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_TF.c · APP_TF_RecordTask() 的教学重写</span><button class="copy-btn" data-target="record-task-code">复制代码</button></div><pre><code id="record-task-code">void APP_TF_RecordTask(void)
+{
+    static uint32_t last_write_ms = 0U;
+    uint32_t now_ms;
+    APP_TF_Result_t result;
+
+    if ((APP_TF_Ready == 0U) || (APP_TF_Recording == 0U))
+        return;
+
+    now_ms = get_system_ms();
+    if ((uint32_t)(now_ms - last_write_ms) &lt; 1000UL)
+        return;
+    last_write_ms = now_ms;
+
+    result = TF_Save3(bw_channel_data.channel[BW_CHANNEL_SAMPLE_VOLTAGE1],
+                      bw_channel_data.channel[BW_CHANNEL_SAMPLE_VOLTAGE2],
+                      bw_channel_data.channel[BW_CHANNEL_CURRENT]);
+    if (result != APP_TF_OK)
+    {
+        RS485_Printf("TF write error:%s\\r\\n", TF_ErrorText(result));
+        APP_TF_Ready = 0U;
+        APP_TF_Recording = 0U;
+    }
+}</code></pre></div>
+        <p>这里使用系统毫秒计数控制“每秒一次”，使用 RTC 控制文件名和 FatFs 目录时间。两种时间各司其职：SysTick 决定什么时候执行任务，RTC 决定记录的真实日期和时间。写卡失败后停止周期记录，是为了避免系统继续反复访问已经拔出的卡或已经损坏的文件系统。</p>
+        <div class="callout warning"><strong>不要在中断中写文件</strong>FatFs 可能需要目录搜索、簇分配、多个扇区读写和同步等待，执行时间不确定。应该在普通任务中批量处理，使用 RAM 缓冲减少卡访问次数，并给任务设置明确的错误出口。</div>
+    </div></section>
+
+    <section id="config" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第八步：配置文件与 Flash 参数同步</h2>
+        <p class="section-lead">SPI Flash 适合保存少量关键参数，SD 卡适合保存人类可读的配置和大量日志。工程可以在上电时先从 Flash 恢复变比、阈值和 DAC 参数，再把当前参数格式化成 <span class="inline-code">Config.ini</span>，让电脑或上位机可以查看。</p>
+        <div class="code-container"><div class="code-header"><span>APP_TF.c · 配置文本生成的教学模型</span><button class="copy-btn" data-target="config-code">复制代码</button></div><pre><code id="config-code">APP_TF_Result_t APP_TF_SaveConfig(void)
+{
+    char config_text[APP_TF_STORE_SIZE];
+    int length;
+
+    length = snprintf(config_text, sizeof(config_text),
+                      "[info]\\r\\n"
+                      "device_id=%u\\r\\n"
+                      "ch0_ratio=%.3f\\r\\n"
+                      "ch1_ratio=%.3f\\r\\n"
+                      "ch2_limit=%.3f\\r\\n",
+                      bw_device_id,
+                      bw_channel_data.ratio[0],
+                      bw_channel_data.ratio[1],
+                      bw_channel_data.limit[2]);
+    if ((length &lt; 0) || ((uint32_t)length &gt;= sizeof(config_text)))
+        return APP_TF_ERROR_OVERFLOW;
+
+    if (TF_FileWriteAll("0:/Config.ini",
+                        config_text, (uint16_t)length) == 0U)
+        return TF_GetLastError();
+    return APP_TF_OK;
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>Flash 参数</h3><p>断电后快速恢复，适合设备 ID、阈值、变比和升级标志；要控制擦写次数。</p></article><article class="info-card"><h3>SD 配置</h3><p>方便人工查看和批量修改，可以使用键值或 section 组织配置内容。</p></article><article class="info-card"><h3>同步策略</h3><p>参数变化时写一次，或在明确的保存命令触发时写入，不要在每次任务循环中覆盖文件。</p></article></div>
+        <p>配置文件的读取也有边界：<span class="inline-code">TF_FileReadAll()</span> 不会自动添加字符串结束符，应用必须预留一个字节并手动补上 <span class="inline-code">'\\0'</span>。读取到的文本还要继续检查键名、数值范围和缺失项，不能把任意文件内容直接当成合法参数。</p>
+    </div></section>
+
+    <section id="errors" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第九步：错误码不是装饰，而是故障定位路径</h2>
+        <p class="section-lead">存储系统的错误需要分层表达。卡没有初始化、路径错误、数据传输失败、空间不足和参数溢出，解决方法完全不同。当前工程使用 <span class="inline-code">TF_Error_t</span> 把底层 <span class="inline-code">FRESULT</span> 转换成应用层错误。</p>
+        <div class="register-grid"><div class="register-cell"><strong>TF_ERROR_NOT_READY</strong><span>卡未初始化、未挂载、被拔出或逻辑盘无效。</span></div><div class="register-cell"><strong>TF_ERROR_DATA</strong><span>SDIO 数据传输、CRC、超时或磁盘读写失败。</span></div><div class="register-cell"><strong>TF_ERROR_NAME</strong><span>路径、目录或文件名格式不合法。</span></div><div class="register-cell"><strong>TF_ERROR_FULL</strong><span>写保护、空间不足、文件数量达到限制。</span></div><div class="register-cell"><strong>TF_ERROR_OVERFLOW</strong><span>路径、记录、配置或字符串超过缓冲区容量。</span></div><div class="register-cell"><strong>TF_ERROR_FORMAT</strong><span>配置文件或读取记录的内容格式不符合约定。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>应用层 · 初始化与写卡错误输出</span><button class="copy-btn" data-target="error-code">复制代码</button></div><pre><code id="error-code">static void TF_Init_Result(APP_TF_Result_t result)
+{
+    if (result == APP_TF_OK)
+    {
+        RS485_Printf("TF OK\\r\\n");
+    }
+    else
+    {
+        RS485_Printf("TF ERROR:%s\\r\\n",
+                     TF_ErrorText(result));
+    }
+}
+
+if (TF_Save3(ch0, ch1, ch2) != APP_TF_OK)
+{
+    RS485_Printf("TF write error:%s\\r\\n",
+                 TF_ErrorText(TF_GetLastError()));
+    APP_TF_Recording = 0U;
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>看到 TF ERROR:NOT_READY</h3><p>回到 <span class="inline-code">TF_Init()</span>、<span class="inline-code">TF_ManagedInit()</span>、<span class="inline-code">f_mount()</span> 和卡状态检查。</p></div></div><div class="trace-item"><div><h3>看到 TF ERROR:NAME</h3><p>检查 <span class="inline-code">0:/</span> 逻辑盘、目录是否存在、路径长度和文件名字符。</p></div></div><div class="trace-item"><div><h3>看到 TF ERROR:DATA</h3><p>检查 SDIO 时序、电源、卡座接触、块地址和 <span class="inline-code">disk_read/write</span> 返回值。</p></div></div><div class="trace-item"><div><h3>看到 TF ERROR:OVERFLOW</h3><p>检查 <span class="inline-code">APP_TF_STORE_SIZE</span>、<span class="inline-code">TF_MAX_PATH_LENGTH</span>、记录长度和配置缓冲区。</p></div></div></div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">调试与实验验收</h2>
+        <p class="section-lead">SD/FATFS 调试要从底层到应用层逐层证明。每一层都有可观察的输出，不能只用“文件没有生成”描述所有问题。</p>
+        <div class="debug-list"><div class="debug-item"><strong>1</strong><div><h3>SD 卡初始化失败</h3><p>检查供电、CMD/CLK/D0-D3、上拉、电平、SDIO 时钟和 <span class="inline-code">sd_power_on()</span> / <span class="inline-code">sd_card_init()</span> 返回值。</p></div></div><div class="debug-item"><strong>2</strong><div><h3>卡初始化成功但挂载失败</h3><p>检查 <span class="inline-code">disk_status()</span>、<span class="inline-code">disk_ioctl()</span>、扇区总数、扇区大小和卡是否已经格式化为 FatFs 支持的文件系统。</p></div></div><div class="debug-item"><strong>3</strong><div><h3>能创建文件但写入内容不完整</h3><p>检查 <span class="inline-code">f_write()</span> 的实际写入量 <span class="inline-code">written</span>，不能只判断 <span class="inline-code">FRESULT == FR_OK</span>。</p></div></div><div class="debug-item"><strong>4</strong><div><h3>复位后文件内容消失</h3><p>检查是否使用了 <span class="inline-code">FA_CREATE_ALWAYS</span>，是否在记录过程中调用 <span class="inline-code">f_sync()</span>，以及是否在掉电前完成 <span class="inline-code">f_close()</span>。</p></div></div><div class="debug-item"><strong>5</strong><div><h3>跨 512 字节边界后数据损坏</h3><p>检查 <span class="inline-code">SD_Read()</span> / <span class="inline-code">SD_Write()</span> 的 sector、offset、chunk 计算，确认读改写没有覆盖目标范围之外的数据。</p></div></div><div class="debug-item"><strong>6</strong><div><h3>日志任务运行一段时间后停止</h3><p>查看 <span class="inline-code">RS485_Printf()</span> 的错误输出，确认是卡拔出、空间已满、文件数量达到上限，还是记录缓冲区溢出。</p></div></div></div>
+        <div class="exercise-board"><div><span class="level-badge">实验 1</span><h3>SDIO 与卡状态</h3><p>调用 <span class="inline-code">TF_Init()</span>，打印卡容量、扇区大小和初始化错误码。</p><strong>验收：</strong>能够区分卡初始化失败与文件系统未挂载。</div><div><span class="level-badge">实验 2</span><h3>原始扇区读改写</h3><p>在一个已知扇区中写入跨边界的短数据，再读取相邻区域，确认未覆盖其他字节。</p><strong>验收：</strong>验证 512 字节边界和读改写逻辑。</div><div><span class="level-badge">实验 3</span><h3>配置文件</h3><p>使用 <span class="inline-code">TF_FileWriteAll()</span> 创建 <span class="inline-code">0:/Config.ini</span>，再用 <span class="inline-code">TF_FileReadAll()</span> 读回并补充字符串结束符。</p><strong>验收：</strong>内容、长度和错误码均正确。</div><div><span class="level-badge">实验 4</span><h3>三通道日志</h3><p>运行 <span class="inline-code">APP_TF_RecordTask()</span>，让 ADC 数据每秒写入一条带表头的文本记录。</p><strong>验收：</strong>文件名包含 RTC 时间，达到记录数量后自动换文件。</div><div><span class="level-badge">实验 5</span><h3>拔卡错误处理</h3><p>记录运行中移除 SD 卡，观察 <span class="inline-code">TF write error</span>，确认任务停止继续写卡。</p><strong>验收：</strong>错误可见，系统不进入无限重试。</div></div>
+        <div class="quiz"><h3>自测：为什么 <span class="inline-code">SD_Write()</span> 写几十个字节时要先读整个扇区？</h3><button class="quiz-option">A. 为了保留同一扇区中目标范围之外的原有字节</button><button class="quiz-option">B. 因为 FatFs 不允许写入小于 512 字节的数据</button><button class="quiz-option">C. 因为 SD 卡只能保存字符串</button><div class="quiz-answer">答案：A。底层 SD 卡按块传输，非整扇区写入必须先读出完整扇区，修改目标范围，再写回整个扇区，否则相邻数据会被覆盖。</div></div>
+    </div></section>
+</main>
+<div class="callout" style="max-width:1100px;margin:0 auto 28px"><strong>后续两课</strong>完成存储系统后，继续学习低功耗状态切换和 Bootloader 固件生命周期：<a href="../../嵌入式开发：低功耗与唤醒/HTML/index.html">低功耗与唤醒</a> · <a href="../../嵌入式开发：Bootloader与升级/HTML/index.html">Bootloader 与升级</a>。</div>
+<footer class="footer">GD32 SD 卡与 FATFS 文件系统 · 依据 081501 工程重新组织 · 四课系统工程扩展</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

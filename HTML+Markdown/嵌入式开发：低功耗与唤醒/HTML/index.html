@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发：低功耗与唤醒管理</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="low-power">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">低功耗与唤醒管理</h1>
+    <p class="subtitle">从 CPU 停止执行，到 RTC、按键和复位把设备重新唤醒</p>
+    <div class="course-meta"><span class="pill">GD32F4xx</span><span class="pill">PMU</span><span class="pill">RTC Wakeup</span><span class="pill">WFI</span></div>
+</div></header>
+<nav class="top-nav"><ul>
+    <li><a class="active" href="#goal">学习目标</a></li>
+    <li><a href="#from-zero">从零理解</a></li>
+    <li><a href="#power-tree">功耗层次</a></li>
+    <li><a href="#cortex">Cortex-M4 控制</a></li>
+    <li><a href="#rtc-wakeup">RTC 唤醒</a></li>
+    <li><a href="#mode1">睡眠模式</a></li>
+    <li><a href="#mode2">深度睡眠</a></li>
+    <li><a href="#mode3">待机模式</a></li>
+    <li><a href="#application">应用层</a></li>
+    <li><a href="#run">复制验证</a></li>
+    <li><a href="#debug">调试验收</a></li>
+</ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">系统工程扩展 · 低功耗第三课</p>
+        <h2>低功耗不是“调用一个睡眠函数”，而是一次完整的状态切换。</h2>
+        <p>本课依据 <span class="inline-code">081501/APP/Driver/LowPower</span>、<span class="inline-code">APP_low_power.c</span>、<span class="inline-code">APP_Task.c</span>、RTC 唤醒中断和 GD32 PMU 库重新编写。我们从“CPU 是否继续执行、系统时钟是否继续运行、唤醒后是否复位”这三个问题开始，再进入 <span class="inline-code">sleep_mode1()</span>、<span class="inline-code">sleep_mode2()</span>、<span class="inline-code">sleep_mode3()</span> 和应用层 <span class="inline-code">BW_COMMAND_SLEEP</span>。</p>
+        <div class="callout success"><strong>本课的最终闭环</strong>应用收到按键或 RS485 休眠命令，先停止不适合低功耗的任务和通信，再配置 RTC 唤醒、EXTI22、NVIC 与 PMU，执行 WFI；唤醒后根据模式选择继续运行、恢复系统时钟和外设，或者把它当成一次新的复位启动。</div>
+        <div class="callout" style="margin-top:14px"><strong>前置与后续</strong>RTC 提供低速时间基准，SD/FATFS 负责进入低功耗前的日志收尾；下一课将把本课的复位、参数区和通信入口连接到 Bootloader：<a href="../../嵌入式开发：SD卡与FATFS/HTML/index.html">返回《SD 卡与 FATFS》</a>。</div>
+    </div></section>
+
+    <section id="run" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">先把代码跑起来：PC 逻辑验证与 GD32 实机验证</h2>
+        <p class="section-lead">课件中的代码分成两种。PC 示例不访问寄存器，可以直接用 GCC 验证 RTC 计数换算和模式状态；GD32 示例依赖开发板外设，复制到 `081501` 对应目录后编译、下载，再用按键和串口观察真实现象。不要把 PC 的 PASS 当成芯片已经进入低功耗。</p>
+        <div class="grid grid-2">
+            <article class="info-card"><h3>方式 A：电脑直接运行</h3><p>下载 <a href="../示例代码/PC/low_power_logic_demo.c" download>low_power_logic_demo.c</a>，在 MinGW/GCC 终端执行：</p><pre><code>gcc -std=c11 -Wall -Wextra -Werror low_power_logic_demo.c -o low_power_logic_demo.exe
+.\\low_power_logic_demo.exe</code></pre><p>预期看到 5 秒计数为 10239、40 秒被限制到 0xFFFF，并看到 sleep/deep-sleep 与 standby 的状态差异，最后输出 <span class="inline-code">LOW POWER LOGIC DEMO: PASS</span>。</p></article>
+            <article class="info-card"><h3>方式 B：GD32F470 开发板实机</h3><p>下载 <a href="../示例代码/GD32/low_power.h" download>low_power.h</a>、<a href="../示例代码/GD32/low_power.c" download>low_power.c</a> 和 <a href="../示例代码/GD32/APP_low_power.c" download>APP_low_power.c</a>，分别放入 `081501/APP/Driver/LowPower` 和 `081501/APP/Function`，加入 Keil 工程后编译下载。</p><p>按 FUN_KEY1（PE7）依次进入普通睡眠、深度睡眠和待机；USART0 调试口使用 PA9/PA10，观察 `enter...`、`exit...` 和唤醒日志。</p></article>
+        </div>
+        <div class="code-container"><div class="code-header"><span>低功耗 PC 验证 · 复制命令</span><button class="copy-btn" data-target="low-run-command-code">复制命令</button></div><pre><code id="low-run-command-code">gcc -std=c11 -Wall -Wextra -Werror low_power_logic_demo.c -o low_power_logic_demo.exe
+.\\low_power_logic_demo.exe</code></pre></div>
+        <div class="grid grid-3"><article class="term-card"><strong>低功耗按键</strong><span>PE7-PE11 对应 FUN_KEY1-FUN_KEY5；PA0 对应 FUN_KEY6/WK_UP。按键输入为上拉、按下接地。</span></article><article class="term-card"><strong>调试串口</strong><span>USART0 使用 PA9(TX) 和 PA10(RX)，工程默认 115200 8N1，连接 USB 转串口观察日志。</span></article><article class="term-card"><strong>RS485 串口</strong><span>USART1 使用 PA2(TX)、PA3(RX)，PA1 控制收发方向；协议休眠实验需要 RS485 收发器。</span></article></div>
+        <div class="callout warning"><strong>代码阅读顺序</strong>先看输入参数和全局状态，再看“清旧标志 → 配置唤醒源 → 关闭 SysTick → 执行 WFI → 恢复”的顺序，最后看错误路径。低功耗代码最容易出错的地方不是函数名，而是唤醒标志、时钟恢复和应用任务时间基准。</div>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：设备为什么要睡觉</h2>
+        <p class="section-lead">单片机功耗高低，不只取决于主频数字。真正影响功耗的是哪些电路还在翻转、哪些时钟还在运行、哪些外设还保持供电，以及唤醒后系统要不要重新建立运行环境。</p>
+        <div class="analogy-card"><strong>把设备想成一间实验室</strong><p>正常运行像实验室所有仪器都开着，工作人员持续采样；睡眠像工作人员暂时停工，但实验室的电源和仪器状态仍然保留，任意门铃都能叫醒他；深度睡眠像关闭大部分仪器，只保留值班电路，叫醒后要重新开灯和校准设备；待机像实验室断电，只留下一个门卫和少量备份信息，醒来后更接近重新开机。</p></div>
+        <div class="term-grid"><div class="term-card"><strong>停止 CPU 执行</strong><span>CPU 进入 WFI 后不再取指，但不代表所有时钟和外设都关闭。</span></div><div class="term-card"><strong>降低系统活动</strong><span>关闭 SysTick 中断、停止周期任务、停止自动上报，避免系统刚睡下又被软件活动唤醒。</span></div><div class="term-card"><strong>保留唤醒线索</strong><span>RTC、外部按键、串口或专用唤醒引脚必须在睡眠前完成配置。</span></div></div>
+        <h3>低功耗设计永远要回答四个问题</h3>
+        <div class="cause-chain"><div><strong>睡前做什么</strong>——停止写卡、停止自动上报、等待串口发送完成、清除旧中断标志。</div><div><strong>谁来唤醒</strong>——RTC Wakeup、EXTI 按键、USART、定时器或 PMU 唤醒引脚。</div><div><strong>醒来后发生什么</strong>——继续从 WFI 后执行，还是重新配置时钟、外设和任务。</div><div><strong>怎样证明成功</strong>——测量电流、打印进入/退出日志、记录唤醒来源并验证任务没有连续误触发。</div></div>
+        <div class="misconception"><strong>常见误解：低功耗模式越深就一定越好。</strong><p>更深的模式通常带来更低功耗，但也会牺牲更多运行状态、唤醒速度和外设保持能力。一个需要 UART 连续接收的设备，不能为了降低几毫安电流而选择会关闭 UART 的模式。</p></div>
+    </div></section>
+
+    <section id="power-tree" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：从 PMU、时钟和任务三个层次看功耗</h2>
+        <p class="section-lead">低功耗不是只改 PMU 寄存器。工程上至少有三个层次同时参与：Cortex-M4 决定 CPU 是否睡眠，GD32 PMU 决定电源和深度模式，应用任务决定哪些外设和业务活动需要先停止。</p>
+        <div class="flow"><div class="flow-box">应用状态</div><div class="flow-arrow">→</div><div class="flow-box">任务/外设收尾</div><div class="flow-arrow">→</div><div class="flow-box">RTC/EXTI 唤醒</div><div class="flow-arrow">→</div><div class="flow-box">PMU + SCB</div><div class="flow-arrow">→</div><div class="flow-box">WFI</div></div>
+        <div class="grid grid-3"><article class="info-card"><h3>CPU 层</h3><p><span class="inline-code">pmu_to_sleepmode()</span> 清除 <span class="inline-code">SCB->SCR.SLEEPDEEP</span> 后执行 <span class="inline-code">__WFI()</span>，任意满足条件的中断都可能唤醒 CPU。</p></article><article class="info-card"><h3>PMU 层</h3><p><span class="inline-code">pmu_to_deepsleepmode()</span> 设置深度睡眠位，并根据 LDO 和 low-driver 参数降低电源活动。</p></article><article class="info-card"><h3>应用层</h3><p><span class="inline-code">low_power_task()</span>、<span class="inline-code">BW_COMMAND_SLEEP</span> 和 <span class="inline-code">bw_sleep_pending</span> 决定什么时候进入低功耗。</p></article></div>
+        <div class="source-map"><span>APP_low_power.c：按键入口</span><span>low_power.c：三种模式</span><span>gd32f4xx_pmu.c：PMU 寄存器封装</span><span>RTC.c：RTC 时间基准</span><span>gd32f4xx_it.c：唤醒中断</span><span>APP_Task.c：协议和任务恢复</span></div>
+        <div class="code-container"><div class="code-header"><span>低功耗进入路径 · 实验检查表</span><button class="copy-btn" data-target="power-flow-code">复制流程</button></div><pre><code id="power-flow-code">应用收到休眠请求
+        ↓
+停止自动上报、停止写卡、等待串口发送完成
+        ↓
+配置 RTC Wakeup + EXTI_22 + RTC_WKUP_IRQn
+        ↓
+清除旧的唤醒标志和外部中断标志
+        ↓
+选择 sleep / deep-sleep / standby
+        ↓
+__WFI()
+        ↓
+RTC 或按键产生中断/复位
+        ↓
+按模式恢复任务、时钟和外设</code></pre></div>
+        <div class="callout"><strong>阅读方法</strong>看到一个低功耗 API 时，不要只记住函数名，要继续问：它是否设置 <span class="inline-code">SLEEPDEEP</span>？SysTick 还会不会产生中断？RTC 唤醒中断是否清除？醒来后系统时钟是否仍然有效？本课重点观察 <span class="inline-code" data-symbol="SysTick->CTRL">SysTick-&gt;CTRL</span> 的中断使能位。</div>
+    </div></section>
+
+    <section id="cortex" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：Cortex-M4 的 WFI 与 SCB->SCR</h2>
+        <p class="section-lead">WFI 的含义是 Wait For Interrupt，即“等待中断”。它不是一个永久关机命令，而是让处理器暂停取指，直到有一个符合条件的中断或异常使它继续。究竟进入普通睡眠还是深度睡眠，取决于系统控制寄存器的 SLEEPDEEP 位。</p>
+        <div class="register-grid"><div class="register-cell"><strong>SCB->SCR.SLEEPDEEP = 0</strong><span>配合 WFI 进入普通 sleep，CPU 状态保留，醒来后从 WFI 下一条指令继续。</span></div><div class="register-cell"><strong>SCB->SCR.SLEEPDEEP = 1</strong><span>配合 WFI 进入 deep-sleep 或更深模式，具体电源行为由 PMU 决定。</span></div><div class="register-cell"><strong>WFI_CMD</strong><span>GD32 PMU API 使用 WFI 指令进入等待；WFE 是事件等待，课程先以 WFI 为主。</span></div><div class="register-cell"><strong>中断标志</strong><span>睡前残留的已挂起中断可能让 WFI 立即返回，必须按外设规则清理。</span></div></div>
+        <div class="callout"><strong>PMU 库不再复制伪代码</strong>这里不再放一个省略了芯片库细节的 PMU 假实现。真正可编译的入口已经在 <a href="../示例代码/GD32/low_power.c" download>low_power.c</a> 中调用；底层寄存器实现请直接查看工程的 <span class="inline-code">gd32f4xx_pmu.c</span>。授课时只对照三件事：普通睡眠清除 SLEEPDEEP，深度睡眠设置 SLEEPDEEP，待机还设置 STBMOD。</div>
+        <div class="misconception"><strong>常见误解：关闭 SysTick 中断就等于低功耗完成。</strong><p>关闭 SysTick 只是减少一个周期中断源，CPU 仍然需要通过 PMU 和 WFI 进入睡眠；如果没有任何有效唤醒源，设备可能一直停在那里。</p></div>
+    </div></section>
+
+    <section id="rtc-wakeup" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：RTC Wakeup 如何在系统睡着时计时</h2>
+        <p class="section-lead">SysTick 由系统主时钟提供毫秒节拍，深度睡眠时它可能停止或不再产生中断。RTC 则使用低速时钟，适合作为低功耗期间的独立计时器。当前工程使用 RTC Wakeup 计数器产生 RTC_WKUP_IRQn，再通过 EXTI_22 把信号送给 NVIC。</p>
+        <div class="formula"><strong>本工程的唤醒计数</strong><span>32.768 kHz ÷ 16 = 2048 Hz；wakeup_ticks = rtc_seconds × 2048 − 1；16 位计数器最大约支持 31.999 秒</span></div>
+        <div class="flow"><div class="flow-box">LXTAL/RTC</div><div class="flow-arrow">→</div><div class="flow-box">DIV16</div><div class="flow-arrow">→</div><div class="flow-box">RTC Wakeup Counter</div><div class="flow-arrow">→</div><div class="flow-box">EXTI_22</div><div class="flow-arrow">→</div><div class="flow-box">RTC_WKUP_IRQHandler</div></div>
+        <div class="code-container"><div class="code-header"><span>low_power.c · low_power_rtc_prepare() 工程函数</span><button class="copy-btn" data-target="rtc-prepare-code">复制函数</button></div><pre><code id="rtc-prepare-code">static void low_power_rtc_prepare(uint16_t rtc_seconds)
+{
+    uint32_t wakeup_ticks;
+
+    if (rtc_seconds == 0U)
+        return;
+
+    rcu_periph_clock_enable(RCU_PMU);
+    pmu_backup_write_enable();
+
+    /* 先关掉上一次唤醒配置并清除旧标志 */
+    rtc_wakeup_disable();
+    rtc_interrupt_disable(RTC_INT_WAKEUP);
+    rtc_flag_clear(RTC_FLAG_WT);
+    exti_interrupt_flag_clear(EXTI_22);
+
+    /* 配置 RTC Wakeup 到 EXTI22 和 NVIC */
+    exti_init(EXTI_22, EXTI_INTERRUPT, EXTI_TRIG_RISING);
+    exti_interrupt_enable(EXTI_22);
+    exti_event_enable(EXTI_22);
+    nvic_irq_enable(RTC_WKUP_IRQn, 1U, 0U);
+
+    /* LXTAL / 16 = 2048 Hz，计数值是 N - 1 */
+    wakeup_ticks = ((uint32_t)rtc_seconds * 2048U) - 1U;
+    if (wakeup_ticks &gt; 0xFFFFU)
+        wakeup_ticks = 0xFFFFU;
+
+    rtc_wakeup_clock_set(WAKEUP_RTCCK_DIV16);
+    rtc_wakeup_timer_set((uint16_t)wakeup_ticks);
+    rtc_interrupt_enable(RTC_INT_WAKEUP);
+    rtc_wakeup_enable();
+
+    g_rtc_wakeup_flag = 0U;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>gd32f4xx_it.c · RTC_WKUP_IRQHandler() 中断插入片段</span><button class="copy-btn" data-target="rtc-isr-code">复制片段</button></div><pre><code id="rtc-isr-code">volatile uint8_t g_rtc_wakeup_flag = 0U;
+
+void RTC_WKUP_IRQHandler(void)
+{
+    if (rtc_flag_get(RTC_FLAG_WT) == SET)
+    {
+        rtc_flag_clear(RTC_FLAG_WT);
+        exti_interrupt_flag_clear(EXTI_22);
+
+        /* 中断里只记录事件，不做 OLED、写卡和复杂协议 */
+        g_rtc_wakeup_flag = 1U;
+    }
+}</code></pre></div>
+        <div class="callout warning"><strong>中断只报信号</strong>RTC_WKUP_IRQHandler() 不应该在中断里直接调用 FatFs、刷新 OLED 或发送一大段 RS485。中断负责清标志并设置 <span class="inline-code">g_rtc_wakeup_flag</span>，复杂恢复动作放回普通任务。</div>
+        <p>复制单个函数时，要连同 <span class="inline-code">low_power.c</span> 顶部的头文件和同文件中的 <span class="inline-code">low_power_rtc_cleanup()</span> 一起放入工程。这里对零秒输入直接返回，避免 <span class="inline-code">N - 1</span> 发生无符号下溢；授课实验统一使用 5 秒。</p>
+    </div></section>
+
+    <section id="mode1" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：sleep_mode1() 普通睡眠</h2>
+        <p class="section-lead">普通睡眠的特点是 CPU 暂停，但大部分运行上下文保留。当前工程的 sleep_mode1() 先等待 USART0 发送完成，再配置 RTC 唤醒、关闭 SysTick 中断，最后调用 pmu_to_sleepmode(WFI_CMD)。任意允许的中断都可能打断睡眠。</p>
+        <div class="signal-strip"><div><strong>进入</strong><span>准备 RTC → 关 SysTick → WFI</span></div><div><strong>唤醒</strong><span>RTC、按键或其他中断</span></div><div><strong>返回</strong><span>从 WFI 下一行继续</span></div></div>
+        <div class="code-container"><div class="code-header"><span>low_power.c · sleep_mode1() 工程函数</span><button class="copy-btn" data-target="mode1-code">复制函数</button></div><pre><code id="mode1-code">void sleep_mode1(uint16_t rtc_seconds)
+{
+    my_printf(USART0,
+              "enter sleep mode rtc=%u\r\n",
+              rtc_seconds);
+    USART0_WaitTransmitDone();
+
+    low_power_rtc_prepare(rtc_seconds);
+
+    /* 不让 1 ms SysTick 立即把 CPU 叫醒 */
+    SysTick-&gt;CTRL &amp;= ~SysTick_CTRL_TICKINT_Msk;
+
+    pmu_to_sleepmode(WFI_CMD);
+
+    /* WFI 被中断打断后从这里继续 */
+    SysTick-&gt;CTRL |= SysTick_CTRL_TICKINT_Msk;
+
+    low_power_rtc_cleanup();
+    my_printf(USART0,
+              "exit sleep mode\r\n");
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>优点</h3><p>醒来快，代码路径简单，CPU 和大部分外设状态容易保留。</p></article><article class="info-card"><h3>代价</h3><p>功耗下降有限；如果还有高频外设和时钟在运行，电流仍然可能较大。</p></article><article class="info-card"><h3>适用</h3><p>短暂等待按键、等待通信或等待几毫秒到几秒的任务空档。</p></article></div>
+        <div class="callout"><strong>关键观察</strong>sleep_mode1() 返回后不需要重新执行 SystemInit()，因为它不是复位路径；但仍然要清除 RTC Wakeup 配置，否则下一次进入睡眠可能立刻再次触发。</div>
+    </div></section>
+
+    <section id="mode2" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：sleep_mode2() 深度睡眠</h2>
+        <p class="section-lead">深度睡眠会关闭更多时钟或降低 LDO 功耗，唤醒后不能假设所有运行环境和外设配置仍然完整。当前工程使用 PMU_LDO_LOWPOWER、PMU_LOWDRIVER_DISABLE 和 WFI 进入深度睡眠，返回后重新初始化系统。</p>
+        <div class="code-container"><div class="code-header"><span>low_power.c · sleep_mode2() 工程函数</span><button class="copy-btn" data-target="mode2-code">复制函数</button></div><pre><code id="mode2-code">void sleep_mode2(uint16_t rtc_seconds)
+{
+    Key6_Exti_Flag = 0U;
+    exti_interrupt_flag_clear(EXTI_0);
+
+    low_power_rtc_prepare(rtc_seconds);
+
+    /* 关闭周期滴答，避免睡眠期间产生无意义任务 */
+    SysTick-&gt;CTRL &amp;= ~SysTick_CTRL_TICKINT_Msk;
+
+    pmu_to_deepsleepmode(PMU_LDO_LOWPOWER,
+                         PMU_LOWDRIVER_DISABLE,
+                         WFI_CMD);
+
+    /*
+     * 深度睡眠返回后，先恢复系统时钟，
+     * 再恢复工程中的 GPIO、UART、RTC、采样和任务。
+     */
+    SystemInit();
+    SystemCoreClockUpdate();
+    System_Init();
+
+    Key6_Exti_Flag = 0U;
+    exti_interrupt_flag_clear(EXTI_0);
+    low_power_rtc_cleanup();
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>为什么要 SystemInit()</h3><p>深度睡眠可能改变或关闭系统时钟树，SystemInit() 重新建立芯片启动所需的时钟和基础状态。</p></div></div><div class="trace-item"><div><h3>为什么要 SystemCoreClockUpdate()</h3><p>软件变量 SystemCoreClock 必须和当前硬件时钟一致，否则 SysTick、延时和串口波特率计算会出现错误。</p></div></div><div class="trace-item"><div><h3>为什么要 System_Init()</h3><p>工程外设初始化在 Function.c 中集中管理，重新调用可以恢复 OLED、UART、ADC、DAC、Flash、RTC 和业务任务。</p></div></div><div class="trace-item"><div><h3>为什么要重置按键标志</h3><p>唤醒来源可能仍有挂起标志，如果不清除，系统刚恢复就会把一次旧按键误判成新事件。</p></div></div></div>
+        <div class="misconception"><strong>常见误解：深度睡眠返回后只要打开 SysTick 就够了。</strong><p>SysTick 只是时间基准，不能替代 GPIO、USART、DMA、ADC、RTC、RS485 方向控制和应用状态恢复。恢复顺序应该按照工程依赖重新建立。</p></div>
+    </div></section>
+
+    <section id="mode3" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：sleep_mode3() 待机与复位式唤醒</h2>
+        <p class="section-lead">待机模式是三种模式中最深的一种。当前工程先关闭并清除 PMU 的唤醒/待机标志，再配置 RTC 唤醒和 PA0 唤醒引脚，最后调用 pmu_to_standbymode()。这条路径不能按照普通函数返回来设计，唤醒后应从启动代码和 main() 重新开始判断唤醒原因。</p>
+        <div class="code-container"><div class="code-header"><span>low_power.c · sleep_mode3() 与唤醒判断</span><button class="copy-btn" data-target="mode3-code">复制函数</button></div><pre><code id="mode3-code">void sleep_mode3(uint16_t rtc_seconds)
+{
+    my_printf(USART0,
+              "enter standby mode rtc=%u\r\n",
+              rtc_seconds);
+    USART0_WaitTransmitDone();
+
+    /* 先关闭 PA0 唤醒功能，避免配置过程受到干扰 */
+    pmu_wakeup_pin_disable();
+
+    pmu_flag_clear(PMU_FLAG_RESET_WAKEUP);
+    pmu_flag_clear(PMU_FLAG_RESET_STANDBY);
+
+    low_power_rtc_prepare(rtc_seconds);
+
+    /* 配置完成后再打开 PA0 唤醒引脚 */
+    pmu_wakeup_pin_enable();
+
+    pmu_to_standbymode();
+
+    /* 通常不会从这里按普通路径返回 */
+}
+
+void sleep_mode3_check_wakeup(void)
+{
+    if (pmu_flag_get(PMU_FLAG_STANDBY) == SET)
+    {
+        my_printf(USART0,
+                  "wake from standby mode\r\n");
+        pmu_flag_clear(PMU_FLAG_RESET_STANDBY);
+    }
+
+    if (pmu_flag_get(PMU_FLAG_WAKEUP) == SET)
+        pmu_flag_clear(PMU_FLAG_RESET_WAKEUP);
+}</code></pre></div>
+        <div class="register-grid"><div class="register-cell"><strong>PMU_FLAG_STANDBY</strong><span>判断此前是否从待机状态启动。</span></div><div class="register-cell"><strong>PMU_FLAG_WAKEUP</strong><span>判断唤醒引脚或其他 PMU 唤醒事件是否留下标志。</span></div><div class="register-cell"><strong>PA0</strong><span>当前工程使用 PMU 唤醒引脚；实际硬件电平和按键电路要结合原理图确认。</span></div><div class="register-cell"><strong>main()</strong><span>待机唤醒后要在初始化早期调用检查函数，不能等到普通业务任务之后。</span></div></div>
+        <p>待机模式的最大区别是“唤醒后像一次新的启动”。如果把外设初始化、RTC 初始化和参数恢复都设计成只执行一次的普通函数，就要明确它们在复位后仍然会再次执行。RTC 的备份标志可以避免每次复位都覆盖真实时间，Boot 参数 CRC 可以避免复位后丢失升级状态。</p>
+        <div class="callout warning"><strong>待机测试要先保存现场</strong>在进入 standby 前，必须先完成配置保存、日志同步和通信应答发送。不能在 pmu_to_standbymode() 前还让 SD 卡写文件或 RS485 改变方向。</div>
+    </div></section>
+
+    <section id="recovery" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第七步：唤醒后恢复什么，恢复顺序是什么</h2>
+        <p class="section-lead">唤醒不是“灯亮了就结束”。设备要重新恢复时间基准、串口、任务周期、报警状态、显示状态和存储状态。恢复顺序错误会产生“能唤醒但协议不响应”“能显示但波特率错误”“刚唤醒就连续上报”等问题。</p>
+        <div class="cause-chain"><div><strong>1. 判断唤醒来源</strong>读取 PMU_FLAG_STANDBY、PMU_FLAG_WAKEUP、RTC_WKUP 标志和按键 EXTI 标志。</div><div><strong>2. 清除一次性标志</strong>清除 RTC、EXTI、PMU 和按键挂起标志，避免把旧事件重复消费。</div><div><strong>3. 恢复系统时钟</strong>必要时执行 SystemInit() 和 SystemCoreClockUpdate()。</div><div><strong>4. 恢复外设</strong>重新初始化 UART、RS485 DMA、OLED、ADC、DAC、SPI Flash 和 SD 卡。</div><div><strong>5. 重置任务基准</strong>更新 get_system_ms() 相关的 last_run、报警周期、自动上报周期和心跳状态。</div></div>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · 协议休眠后的应用插入片段</span><button class="copy-btn" data-target="recovery-code">复制片段</button></div><pre><code id="recovery-code">if (bw_sleep_pending != 0U)
+{
+    bw_sleep_pending = 0U;
+
+    /* 休眠期间不自动上报，避免醒来后连续发送旧周期数据 */
+    bw_auto_report = 0U;
+    oled_printf(0, 1, "%s", "IDLE      ");
+
+    sleep_mode2(BW_SLEEP_SECONDS);
+
+    RS485_Printf("instrument wakeup\r\n");
+
+    /* 重建任务时间基准 */
+    now_ms = get_system_ms();
+    bw_last_alarm_ms = now_ms;
+    bw_last_report_ms = now_ms;
+    bw_heartbeat_sent = 1U;
+
+    BW_Alarm_Refresh();
+}</code></pre></div>
+        <p>这里最重要的是先把“周期任务的上一次时间”重置为唤醒后的当前时间。假如休眠前 last_report_ms 是 1000，醒来后 get_system_ms() 已经是 12000，而任务仍拿旧基准计算，就会立即补发一串过期上报或报警。</p>
+        <div class="callout"><strong>和上一课的连接</strong>SD/FATFS 在进入深度睡眠前要完成 f_sync() / f_close() 或暂停记录；醒来后再调用 TF_ManagedInit() 或应用层恢复接口确认 SD 卡仍然就绪。</div>
+    </div></section>
+
+    <section id="application" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第八步：按键、RS485 和 my_printf() 的应用层入口</h2>
+        <p class="section-lead">低功耗驱动不应该自己决定“按哪一个键进入哪一种业务模式”。驱动只提供三个模式接口；APP_low_power.c 和 APP_Task.c 负责把按键、明文协议和自定义协议翻译成具体动作。</p>
+        <div class="code-container"><div class="code-header"><span>APP_low_power.c · low_power_task() 完整函数</span><button class="copy-btn" data-target="app-low-code">复制函数</button></div><pre><code id="app-low-code">static uint8_t low_power_mode = 0U;
+
+void low_power_task(void)
+{
+    uint16_t key;
+
+    if (Key_Value == 0U)
+        return;
+
+    /* 先取走事件，再执行可能阻塞的睡眠 */
+    key = Key_Value;
+    Key_Value = 0U;
+
+    my_printf(USART0,
+              "key=%u\r\n",
+              key);
+
+    if (key != 1U)
+        return;
+
+    low_power_mode++;
+    if (low_power_mode &gt; 3U)
+        low_power_mode = 1U;
+
+    my_printf(USART0,
+              "low power mode: %u\r\n",
+              low_power_mode);
+
+    if (low_power_mode == 1U)
+        sleep_mode1(APP_LOW_POWER_RTC_SECONDS);
+    else if (low_power_mode == 2U)
+        sleep_mode2(APP_LOW_POWER_RTC_SECONDS);
+    else
+        sleep_mode3(APP_LOW_POWER_RTC_SECONDS);
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · BW_COMMAND_SLEEP 的插入片段</span><button class="copy-btn" data-target="app-protocol-code">复制片段</button></div><pre><code id="app-protocol-code">case BW_COMMAND_SLEEP:
+    if (bw_request.content_len != 0U)
+    {
+        bw_send_error();
+    }
+    else
+    {
+        /* 先回复，发送完成后由普通任务真正进入睡眠 */
+        bw_send_ok(bw_request.command);
+        bw_sleep_pending = 1U;
+    }
+    return 1U;
+
+/* 在协议状态空闲后执行 */
+if (bw_sleep_pending != 0U)
+{
+    bw_sleep_pending = 0U;
+    bw_auto_report = 0U;
+    sleep_mode2(BW_SLEEP_SECONDS);
+}</code></pre></div>
+        <p>为什么不在收到命令的解析函数里直接调用 sleep_mode2()？因为此时 RS485 应答可能还没有发完，设备一旦睡眠，上位机可能收不到“OK”。使用 <span class="inline-code">bw_sleep_pending</span> 把“收到命令”和“执行动作”分开，是通信应用中很重要的延迟执行模式。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>my_printf()</h3><p>用于 USART0 调试输出，进入睡眠前应等待 USART0_WaitTransmitDone()，否则最后几字节可能还在发送器中。</p></article><article class="info-card"><h3>RS485_Printf()</h3><p>用于 RS485 状态和协议反馈，必须在收发方向切换完成、应答发送结束后再进入低功耗。</p></article><article class="info-card"><h3>OLED</h3><p>睡前显示 IDLE 或 SLEEP，醒来后再刷新状态；不要在 RTC 中断里直接刷屏。</p></article></div>
+    </div></section>
+
+    <section id="system" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第九步：系统初始化与低功耗的依赖关系</h2>
+        <p class="section-lead">低功耗恢复经常会重新调用 System_Init()。因此初始化函数必须具有可重复调用的意识：外设需要先反初始化还是可以直接覆盖配置？RTC 是否会被错误地写回默认时间？SD 卡文件是否会被重复挂载？这些问题要在课程和工程中明确。</p>
+        <div class="code-container"><div class="code-header"><span>Function.c · System_Init() 工程函数对照</span><button class="copy-btn" data-target="system-init-code">复制函数</button></div><pre><code id="system-init-code">void System_Init(void)
+{
+    systick_config();
+    Key_Init();
+    LED_Init();
+    OLED_Init();
+    USART0_Init(115200U);
+    ADC_Sampling_Init();
+    DAC_PA4_Init();
+    spi_flash_init();
+
+    /* RTC_Init() 应区分首次配置和复位后恢复 */
+    RTC_Init();
+
+    APP_Task_Init();
+    APP_Modbus_Init();
+    APP_Ascll_Init();
+
+    USART1_Init(bw_get_baudrate(),
+                bw_data_bits,
+                bw_stop_bits,
+                bw_parity);
+
+    APP_TF_Init();
+}</code></pre></div>
+        <div class="register-grid"><div class="register-cell"><strong>可重复</strong><span>外设初始化重复执行时，不应留下旧 DMA、旧中断或旧标志。</span></div><div class="register-cell"><strong>不可重复</strong><span>RTC 首次校时、Flash 擦除、日志清空等动作必须由有效状态保护。</span></div><div class="register-cell"><strong>可观察</strong><span>每个恢复阶段使用 my_printf() 或 RS485_Printf() 输出结果。</span></div><div class="register-cell"><strong>有顺序</strong><span>先时钟，再外设，再应用状态，最后开放协议和周期任务。</span></div></div>
+        <p>如果深度睡眠后直接调用 System_Init()，要特别检查它是否会打开 SD 卡、OLED 和所有高耗电外设。低功耗设计可以进一步增加“睡前关闭外设、醒后按需恢复”的策略，但本课先以工程已有的完整恢复链路建立概念。</p>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">调试、测量与实验验收</h2>
+        <p class="section-lead">低功耗问题不能只看程序是否返回。必须同时观察电流、时钟、唤醒来源、串口输出和任务时间基准。每一种模式都要单独验证。</p>
+        <div class="debug-list"><div class="debug-item"><strong>1</strong><div><h3>调用 WFI 后立刻返回</h3><p>检查 SysTick、EXTI、RTC、USART 等中断是否已有挂起标志；清除旧标志后再执行 <span class="inline-code">__WFI()</span>。</p></div></div><div class="debug-item"><strong>2</strong><div><h3>RTC 计时不准确</h3><p>确认 LXTAL 频率、<span class="inline-code">WAKEUP_RTCCK_DIV16</span>、2048 Hz 计算和 16 位上限；用 1 秒、5 秒和长时间测试分别验证。</p></div></div><div class="debug-item"><strong>3</strong><div><h3>深度睡眠醒来串口乱码</h3><p>检查 <span class="inline-code">SystemInit()</span>、<span class="inline-code">SystemCoreClockUpdate()</span> 和 <span class="inline-code">USART1_Init()</span> 的恢复顺序。</p></div></div><div class="debug-item"><strong>4</strong><div><h3>醒来后自动上报刷屏</h3><p>检查 <span class="inline-code">bw_auto_report</span>、<span class="inline-code">bw_last_report_ms</span> 和 <span class="inline-code">bw_last_alarm_ms</span> 是否重新建立基准。</p></div></div><div class="debug-item"><strong>5</strong><div><h3>待机唤醒后一直当作普通上电</h3><p>在 main() 和系统初始化早期调用 <span class="inline-code">sleep_mode3_check_wakeup()</span>，读取并清除 <span class="inline-code">PMU_FLAG_STANDBY</span> 与 <span class="inline-code">PMU_FLAG_WAKEUP</span>。</p></div></div><div class="debug-item"><strong>6</strong><div><h3>进入睡眠前上位机收不到 OK</h3><p>检查 <span class="inline-code">bw_sleep_pending</span> 是否延迟执行，RS485 是否完成发送，以及是否提前切断收发方向。</p></div></div></div>
+        <div class="exercise-board"><div><span class="level-badge">实验 1</span><h3>普通睡眠</h3><p>按键进入 sleep_mode1(5)，记录进入、唤醒和退出时间，观察按键/RTC 中断能否打断。</p><strong>验收：</strong>WFI 后从下一条指令继续，SysTick 恢复，任务正常运行。</div><div><span class="level-badge">实验 2</span><h3>深度睡眠</h3><p>进入 sleep_mode2(5)，测量睡眠电流，醒来后通过串口输出系统时钟和任务状态。</p><strong>验收：</strong>完成 SystemInit、SystemCoreClockUpdate 和 System_Init 恢复。</div><div><span class="level-badge">实验 3</span><h3>待机唤醒</h3><p>进入 sleep_mode3(5)，分别用 RTC 和 PA0 唤醒，检查 PMU 标志。</p><strong>验收：</strong>能区分待机唤醒和普通复位，并避免覆盖 RTC 时间。</div><div><span class="level-badge">实验 4</span><h3>协议休眠</h3><p>发送 BW_COMMAND_SLEEP，确认收到应答后才进入深度睡眠。</p><strong>验收：</strong>RS485 应答完整，醒来后不连续补发旧上报。</div><div><span class="level-badge">实验 5</span><h3>低功耗前收尾</h3><p>先停止 SD 日志和自动上报，再进入睡眠；醒来后重新检查 TF 和通信状态。</p><strong>验收：</strong>没有文件半行、总线方向错误或任务时间基准异常。</div></div>
+        <div class="quiz"><h3>自测：为什么 sleep_mode2() 唤醒后要调用 SystemInit() 和 SystemCoreClockUpdate()？</h3><button class="quiz-option">A. 深度睡眠可能改变系统时钟和外设运行环境，必须恢复硬件与软件时钟基准</button><button class="quiz-option">B. 因为 RTC 只能通过 SystemInit 读取</button><button class="quiz-option">C. 因为所有中断都会自动清零</button><div class="quiz-answer">答案：A。深度睡眠后的系统不能假设时钟、GPIO、DMA、UART 和任务状态仍与睡前一致；恢复函数负责重新建立可运行环境。</div></div>
+    </div></section>
+</main>
+<div class="callout" style="max-width:1100px;margin:0 auto 28px"><strong>下一课：Bootloader 与升级</strong>低功耗课程讲完“复位、唤醒和系统恢复”，下一课将讲如何安全地把固件写入暂存区、校验、安装和回滚：<a href="../../嵌入式开发：Bootloader与升级/HTML/index.html">进入《Bootloader 与升级流程》</a>。</div>
+<footer class="footer">GD32 低功耗与唤醒管理 · 依据 081501 工程重新组织 · 不包含 PID、电机和其他电赛扩展</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发12：Oled</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="12">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">I²C OLED：从总线波形到屏幕像素</h1>
+    <p class="subtitle">软件 I²C、SSD1306 命令、页地址、OLED_GRAM、字体与统一刷新</p>
+    <div class="course-meta"><span class="pill">PB8 / SCL</span><span class="pill">PB9 / SDA</span><span class="pill">SSD1306</span><span class="pill">128×32</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#bus">I²C 电气</a></li><li><a href="#bit">位级时序</a></li><li><a href="#ssd1306">SSD1306</a></li><li><a href="#gram">显存模型</a></li><li><a href="#api">驱动 API</a></li><li><a href="#app">应用刷新</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">主线第 06 课 · 总线与显示</p>
+        <h2>OLED 显示不是调用一个字符串函数，而是把像素写入 MCU 缓存，再按 I²C 时序送进 SSD1306 的 GDDRAM。</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/Driver/OLED/OLED.h</span>、<span class="inline-code">OLED.c</span> 和 <span class="inline-code">OLEDfont.h</span>。保留 <span class="inline-code">I2C_Start()</span>、<span class="inline-code">I2C_Stop()</span>、<span class="inline-code">I2C_WaitAck()</span>、<span class="inline-code">OLED_WR_Byte()</span>、<span class="inline-code">OLED_Refresh()</span>、<span class="inline-code">OLED_GRAM</span> 和 <span class="inline-code">oled_printf()</span>。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：OLED 显示是把像素送进一间“屏幕仓库”</h2>
+        <p class="section-lead">OLED 不是一个可以直接理解 C 字符串的器件。MCU 先通过 I²C 发送控制字节和数据字节，SSD1306 再把数据放进自己的 GDDRAM，最后由面板驱动电路点亮对应像素。工程中的 <span class="inline-code">OLED_GRAM</span> 还在 MCU 内存中多保存了一份画面，这样应用可以先修改完整画布，再统一刷新。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：快递员、仓库和电子黑板</strong><p>I²C 像快递员行走的单车道，SCL 是每一步的节拍，SDA 是本次送出的地址或数据；SSD1306 是仓库管理员，控制字节告诉它“接下来是地址/命令还是像素数据”；GDDRAM 是仓库里的货架，OLED 面板是电子黑板。你在应用层写下“温度 25.3℃”，并不会直接出现在屏幕上，必须经历字符串格式化、字模转换、写入缓存、刷新传输和面板扫描。</p></div>
+        <h3>1. 为什么 I²C 的高电平需要“释放”</h3>
+        <p>I²C 不是普通推挽总线。设备可以主动把线拉低，但高电平通常由上拉电阻提供；当某个设备不想拉低时，它要做的是释放线路。这样多个设备才能安全共享一条线：只要有一个设备拉低，大家读到的就是低；没有设备拉低，电阻才把线路恢复为高。软件模拟 I²C 时，主机发送完 8 位后必须释放 SDA，让 OLED 在第 9 个时钟回应 ACK。如果 SDA 仍由主机强行输出高，从机就无法表达 ACK，甚至可能发生电气冲突。</p>
+        <h3>2. START、数据位、ACK、STOP 组成一次“交谈”</h3>
+        <div class="cause-chain"><div><strong>START</strong>——SCL 保持高时，SDA 从高变低；从机知道一次传输开始。</div><div><strong>8 个数据位</strong>——SCL 每产生一个有效时钟，SDA 上传输一位，数据在时钟高电平期间保持稳定。</div><div><strong>ACK</strong>——发送完 8 位，发送方释放 SDA，从机在第 9 个时钟拉低表示“我收到了”。</div><div><strong>STOP</strong>——SCL 保持高时，SDA 从低变高；从机知道本次传输结束。</div></div>
+        <h3>3. 为什么一块 128×32 屏幕要按页组织</h3>
+        <p>参考工程把屏幕抽象为 128 列、4 页，每页 8 个垂直像素，因此总像素数是 128 × 32。<span class="inline-code">OLED_GRAM[144][4]</span> 的二维数组可以理解为“第几列”和“第几页”的格子；每个字节的 8 个 bit 分别对应这一页中的 8 个纵向像素。<span class="inline-code">OLED_Refresh()</span> 逐页设置页地址，再逐列发送 128 个字节，把 MCU 的画布同步到 SSD1306。这个模型解释了为什么修改一个字符后需要刷新，也解释了为什么坐标、页地址和位运算必须一致。</p>
+        <h3>4. <span class="inline-code">oled_printf()</span> 为什么属于应用友好的接口</h3>
+        <p>应用层最关心的是“在第几行显示什么”，不应该每次都手动计算字模地址和页偏移。<span class="inline-code">oled_printf()</span> 先用 <span class="inline-code">vsnprintf()</span> 把格式化参数变成字符串，再调用 <span class="inline-code">OLED_ShowString()</span> 把字符转换成像素并写入缓存，最后调用 <span class="inline-code">OLED_Refresh()</span> 统一发送。这个函数把“文字表达”和“总线传输”隔开了；代价是每次调用可能刷新整屏，因此高频数据显示时应考虑局部刷新、限频或先更新缓存再集中刷新。</p>
+        <div class="term-grid"><div class="term-card"><strong>SCL / SDA</strong><span>时钟线和数据线；SCL 决定采样节拍，SDA 承载地址、命令或数据。</span></div><div class="term-card"><strong>GDDRAM</strong><span>SSD1306 内部保存像素状态的显示 RAM，面板扫描电路从这里取数据。</span></div><div class="term-card"><strong>OLED_GRAM</strong><span>MCU 侧的画布缓存，应用先改它，再通过刷新函数同步到屏幕。</span></div></div>
+        <div class="misconception"><strong>常见误解：调用 OLED_ShowString() 就一定已经显示。</strong><p>如果函数只修改了 MCU 侧缓存而没有执行 <span class="inline-code">OLED_Refresh()</span>，SSD1306 内部数据并没有更新；即使刷新了，若 I²C 地址、ACK、页地址或引脚模式错误，也可能看不到正确画面。</p></div>
+    </div></section>
+
+    <section id="bus" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：I²C 的两根线为什么能传数据</h2><p class="section-lead">参考工程使用 GPIO 模拟 I²C：PB8 为 SCL，PB9 为 SDA。I²C 的线路通常需要上拉，设备通过释放线路而不是强行推高来共享总线。</p>
+        <div class="signal-strip"><div><strong>SCL</strong><span>PB8 时钟</span></div><div><strong>SDA</strong><span>PB9 数据</span></div><div><strong>空闲</strong><span>两线为高</span></div><div><strong>START</strong><span>SDA 先降</span></div><div><strong>STOP</strong><span>SDA 后升</span></div></div>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">↔</div><h3>开漏/释放</h3><p>主机可以拉低 SDA/SCL，但高电平通常由上拉电阻提供。软件模拟时不能把从机 ACK 期间的 SDA 继续强拉高。</p></article><article class="info-card"><div class="icon">CLK</div><h3>时钟由主机控制</h3><p>SCL 的每个脉冲定义一位数据的采样窗口。SDA 应在 SCL 低电平期间改变，在高电平期间保持。</p></article><article class="info-card"><div class="icon">ACK</div><h3>第 9 个时钟</h3><p>发送 8 位后，主机释放 SDA，由从机在第 9 个时钟拉低表示 ACK；没有 ACK 就不能假设设备已经接收。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>OLED.h · 软件 I²C 引脚宏</span><button class="copy-btn" data-target="oled-pins">复制代码</button></div><pre><code id="oled-pins">#define OLED_SCL_PORT    GPIOB
+#define OLED_SCL_PIN     GPIO_PIN_8
+#define OLED_SDA_PORT    GPIOB
+#define OLED_SDA_PIN     GPIO_PIN_9
+
+#define OLED_SCLK_Set()  gpio_bit_set(OLED_SCL_PORT, OLED_SCL_PIN)
+#define OLED_SCLK_Clr()  gpio_bit_reset(OLED_SCL_PORT, OLED_SCL_PIN)
+#define OLED_SDIN_Set()  gpio_bit_set(OLED_SDA_PORT, OLED_SDA_PIN)
+#define OLED_SDIN_Clr()  gpio_bit_reset(OLED_SDA_PORT, OLED_SDA_PIN)
+#define IIC_READ_SDA     gpio_input_bit_get(OLED_SDA_PORT, OLED_SDA_PIN)</code></pre></div>
+        <div class="callout warning"><strong>GPIO 输出模式要能释放 SDA</strong>如果 SDA 永远保持推挽输出，OLED 无法在 ACK 时驱动线路，表现为没有应答、显示乱码或总线卡死。</div>
+    </div></section>
+
+    <section id="bit" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：把 I²C 拆成起始、字节、ACK 和停止</h2><p class="section-lead">软件 I²C 的“底层”不是一个神秘库，而是对 SDA/SCL 高低电平顺序的精确控制。</p>
+        <div class="flow"><div class="flow-box">SDA 高→低</div><div class="flow-arrow">→</div><div class="flow-box">SCL 拉低</div><div class="flow-arrow">→</div><div class="flow-box">发送 8 bit</div><div class="flow-arrow">→</div><div class="flow-box">释放 SDA</div><div class="flow-arrow">→</div><div class="flow-box">读取 ACK</div><div class="flow-arrow">→</div><div class="flow-box">SDA 低→高</div></div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · 起始/停止条件教学重写</span><button class="copy-btn" data-target="i2c-start-stop">复制代码</button></div><pre><code id="i2c-start-stop">void I2C_Start(void)
+{
+    OLED_SDIN_Set();
+    OLED_SCLK_Set();
+    /* 空闲态为高：SDA 在 SCL 高期间下降 = START */
+    OLED_SDIN_Clr();
+    OLED_SCLK_Clr();
+}
+
+void I2C_Stop(void)
+{
+    OLED_SCLK_Clr();
+    OLED_SDIN_Clr();
+    OLED_SCLK_Set();
+    /* SDA 在 SCL 高期间上升 = STOP */
+    OLED_SDIN_Set();
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · 发送一个字节与等待 ACK</span><button class="copy-btn" data-target="i2c-byte">复制代码</button></div><pre><code id="i2c-byte">void Send_Byte(u8 dat)
+{
+    for (uint8_t bit = 0U; bit &lt; 8U; bit++)
+    {
+        OLED_SCLK_Clr();
+        (dat &amp; 0x80U) ? OLED_SDIN_Set() : OLED_SDIN_Clr();
+        dat &lt;&lt;= 1;
+        OLED_SCLK_Set();       /* 从机在高电平期间采样 */
+    }
+    OLED_SCLK_Clr();
+    /* 释放 SDA，调用 I2C_WaitAck() 读取从机响应 */
+}</code></pre></div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="start">START/STOP</button><button class="tab-btn" data-tab="ack">ACK</button><button class="tab-btn" data-tab="clock">时序速度</button></div><div id="start" class="tab-content active"><p>START 和 STOP 都要求 SDA 在 SCL 高电平期间变化，这是 I²C 区别于普通 GPIO 脉冲的关键条件。</p></div><div id="ack" class="tab-content"><p>ACK 失败时应停止当前传输并报告错误。教学代码可以返回状态，工程代码不能无条件继续发送。</p></div><div id="clock" class="tab-content"><p>软件延时决定 SCL 频率。延时太短可能违反 OLED 时序，太长则刷新慢；最终要用逻辑分析仪确认实际波形。</p></div></div>
+    </div></section>
+
+    <section id="ssd1306" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：SSD1306 如何区分命令和显示数据</h2><p class="section-lead">OLED 控制器不会自动理解“这是一行文字”。主机必须先发送控制字节，再发送命令或 GDDRAM 数据。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>命令模式</h3><p><span class="inline-code">OLED_CMD</span> 通常通过控制字节 0x00 表示后续字节是控制命令。</p></article><article class="info-card"><h3>数据模式</h3><p><span class="inline-code">OLED_DATA</span> 通常通过控制字节 0x40 表示后续字节写入显示 RAM。</p></article><article class="info-card"><h3>初始化序列</h3><p>包括关闭显示、设置复用比、地址模式、电荷泵、对比度、COM/SEG 映射和开启显示。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · 命令/数据发送边界</span><button class="copy-btn" data-target="oled-write">复制代码</button></div><pre><code id="oled-write">void OLED_WR_Byte(u8 dat, u8 mode)
+{
+    I2C_Start();
+    Send_Byte(0x78);          /* OLED I²C 地址示意 */
+    I2C_WaitAck();
+    Send_Byte(mode == OLED_CMD ? 0x00U : 0x40U);
+    I2C_WaitAck();
+    Send_Byte(dat);
+    I2C_WaitAck();
+    I2C_Stop();
+}</code></pre></div>
+        <div class="callout"><strong>地址要区分 7 位和 8 位写法</strong>器件手册常写 7 位地址 0x3C，而总线第一个发送字节可能是左移一位后的 0x78。课件代码采用哪一种写法，必须和底层 Send_Byte 的实际时序一致。</div>
+    </div></section>
+
+    <section id="gram" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：OLED_GRAM 是“画面”和“总线”的中间层</h2><p class="section-lead">参考驱动使用 <span class="inline-code">OLED_GRAM[144][4]</span> 保存缓存。128×32 屏幕可以按 4 个 page 组织，每个 page 的一个字节代表竖直方向 8 个像素。</p>
+        <div class="register-grid"><div class="register-cell"><strong>x</strong><span>列坐标，通常对应 0～127。</span></div><div class="register-cell"><strong>page</strong><span>页地址，4 页对应 32 行。</span></div><div class="register-cell"><strong>bit</strong><span>页内 8 个垂直像素。</span></div><div class="register-cell"><strong>OLED_GRAM</strong><span>MCU RAM 中的画面缓存。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · 点坐标到显存位置</span><button class="copy-btn" data-target="oled-gram">复制代码</button></div><pre><code id="oled-gram">static uint8_t OLED_GRAM[144][4];
+
+void OLED_DrawPoint(u8 x, u8 y)
+{
+    uint8_t page = (uint8_t)(y / 8U);
+    uint8_t bit  = (uint8_t)(y % 8U);
+
+    if ((x &gt;= 128U) || (page &gt;= 4U))
+    {
+        return;
+    }
+    OLED_GRAM[x][page] |= (uint8_t)(1U &lt;&lt; bit);
+}
+
+void OLED_Clear(void)
+{
+    memset(OLED_GRAM, 0, sizeof(OLED_GRAM));
+}</code></pre></div>
+        <div class="formula">page = y ÷ 8；bit = y mod 8；GRAM[x][page] 的某一位代表屏幕像素</div>
+        <div class="callout"><strong>缓存改变不等于屏幕改变</strong><span class="inline-code">OLED_DrawPoint()</span>、<span class="inline-code">OLED_ShowChar()</span> 只修改 RAM 中的画面；必须执行 <span class="inline-code">OLED_Refresh()</span>，控制器才会收到新数据。</div>
+    </div></section>
+
+    <section id="api" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：从像素到字符，再到格式化输出</h2><p class="section-lead">驱动 API 逐层抽象：字节接口负责总线，点线圆负责像素，字符/数字负责字模，<span class="inline-code">oled_printf()</span> 负责应用层格式化。</p>
+        <div class="code-container"><div class="code-header"><span>OLED.h · 原始公开接口</span><button class="copy-btn" data-target="oled-api">复制代码</button></div><pre><code id="oled-api">void I2C_Start(void);
+void I2C_Stop(void);
+void I2C_WaitAck(void);
+void Send_Byte(u8 dat);
+void OLED_WR_Byte(u8 dat, u8 mode);
+void OLED_Refresh(void);
+void OLED_Clear(void);
+void OLED_DrawPoint(u8 x, u8 y);
+void OLED_DrawLine(u8 x1, u8 y1, u8 x2, u8 y2);
+void OLED_ShowChar(u8 x, u8 y, u8 chr, u8 size1);
+void OLED_ShowString(u8 x, u8 y, u8 *chr, u8 size1);
+void OLED_ShowNum(u8 x, u8 y, u32 num, u8 len, u8 size1);
+int oled_printf(uint8_t x, uint8_t y, const char *format, ...);</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP 层 · 一次完整显示更新</span><button class="copy-btn" data-target="oled-app">复制代码</button></div><pre><code id="oled-app">void OLED_StatusTask(void)
+{
+    OLED_Clear();
+    oled_printf(0, 0, "%s", "GD32 READY");
+    oled_printf(0, 1, "KEY=%u", Key_Value);
+    oled_printf(0, 2, "ADC=%u", adc_value);
+    OLED_Refresh();
+}</code></pre></div>
+        <div class="source-map"><span>字库：OLEDfont.h</span><span>缓存：OLED_GRAM</span><span>传输：OLED_WR_Byte</span><span>业务：oled_printf</span><span>提交：OLED_Refresh</span></div>
+    </div></section>
+
+    <section id="app" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：刷新策略决定系统是否流畅</h2><p class="section-lead">整屏刷新会产生大量 I²C 传输。显示任务应按需要更新，不要在高频采样或串口中断里无条件刷新整屏。</p>
+        <div class="code-container"><div class="code-header"><span>OLED.c · 统一刷新逻辑</span><button class="copy-btn" data-target="oled-refresh">复制代码</button></div><pre><code id="oled-refresh">void OLED_Refresh(void)
+{
+    for (uint8_t page = 0U; page &lt; 4U; page++)
+    {
+        /* 设置 SSD1306 当前页和列地址 */
+        OLED_WR_Byte(0xB0U + page, OLED_CMD);
+        /* 发送当前页的所有列数据 */
+        for (uint8_t column = 0U; column &lt; 128U; column++)
+        {
+            OLED_WR_Byte(OLED_GRAM[column][page], OLED_DATA);
+        }
+    }
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>整屏刷新</h3><p>实现简单，适合低频状态页；代价是总线占用和刷新时间较高。</p></article><article class="info-card"><h3>局部刷新</h3><p>记录变化区域，只发送需要变化的页和列；实现复杂，但减少 I²C 流量。</p></article><article class="info-card"><h3>任务刷新</h3><p>让 OLED 任务以 50～200 ms 等合适周期运行，避免抢占 UART/ADC 等实时路径。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · oled_printf 的应用封装</span><button class="copy-btn" data-target="oled-printf">复制代码</button></div><pre><code id="oled-printf">int oled_printf(uint8_t x, uint8_t y, const char *format, ...)
+{
+    char buffer[64];
+    va_list arg;
+    int len;
+
+    va_start(arg, format);
+    len = vsnprintf(buffer, sizeof(buffer), format, arg);
+    va_end(arg);
+
+    OLED_ShowString(x, y * 16U,
+                    (unsigned char *)buffer, 16U);
+    OLED_Refresh();
+    return len;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP/User/main.c · OLED 在应用层的实际使用</span><button class="copy-btn" data-target="oled-main-app">复制代码</button></div><pre><code id="oled-main-app">System_Init();
+OLED_Clear();
+oled_printf(0, 0, "%s", TEAM_ID);
+oled_printf(0, 1, "%s", "IDLE      ");
+
+/* 按键、ADC 或协议任务发生变化时，再由应用层更新对应区域 */
+if (Key_Value == 1U)
+{
+    oled_printf(0, 1, "%s", "FACTORY   ");
+}
+else if (Key_Value == 2U)
+{
+    oled_printf(0, 1, "%s", "NORMAL    ");
+}</code></pre></div>
+        <div class="callout warning"><strong>显示不是实时中断工作</strong>一帧画面需要多次 GPIO 翻转和字节发送，不能把整屏刷新放进 KEY/UART 的 ISR 中。中断只设置标志，显示任务再完成画面提交；应用层调用 <span class="inline-code">oled_printf()</span> 时也要考虑刷新耗时。</div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">故障定位与实验验收</h2>
+        <div class="debug-list"><div class="debug-item"><strong>全黑</strong><span>检查 PB8/PB9、上拉、电源、I²C 地址、OLED_Init 初始化命令和显示开启命令。</span></div><div class="debug-item"><strong>乱码/花屏</strong><span>检查 START/STOP、ACK、命令/数据控制字节、页地址和字节发送顺序。</span></div><div class="debug-item"><strong>缓存变了但屏幕不变</strong><span>确认是否调用 <span class="inline-code">OLED_Refresh()</span>，以及刷新任务是否真正运行。</span></div><div class="debug-item"><strong>显示撕裂</strong><span>避免在画面写入一半时刷新，可以先完成 GRAM，再统一提交。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：显示一页系统状态</h3><ol><li>用逻辑分析仪观察 <span class="inline-code">I2C_Start()</span>、地址、控制字节、数据和 STOP。</li><li>在 <span class="inline-code">OLED_GRAM</span> 中画一个点，验证 page/bit 映射。</li><li>显示 LED 状态、KEY 事件和 ADC 电压，最后统一调用 <span class="inline-code">OLED_Refresh()</span>。</li><li>把整屏刷新周期改为 50 ms、100 ms、500 ms，观察总线占用和视觉效果。</li></ol></div>
+        <div class="quiz"><h3>自测：为什么 OLED_ShowString() 后屏幕可能仍然没有变化？</h3><button class="quiz-option">A. 因为它只修改 OLED_GRAM，还没有执行 OLED_Refresh()</button><button class="quiz-option">B. 因为字符串不能显示在 OLED 上</button><button class="quiz-option">C. 因为 I²C 不支持数据模式</button><div class="quiz-answer">答案：A。显示 API 先把字模写入 MCU 缓存，统一刷新函数才会通过 I²C 把缓存发送到 SSD1306。</div></div>
+        <div class="callout success"><strong>本课完成标准</strong>能够从 PB8/PB9 波形追踪到 SSD1306 命令和 GDDRAM 页地址，并解释 <span class="inline-code">OLED_GRAM</span>、<span class="inline-code">OLED_ShowString()</span>、<span class="inline-code">OLED_Refresh()</span> 和 <span class="inline-code">oled_printf()</span> 的分层关系。</div>
+    </div></section>
+</main>
+<footer class="footer">嵌入式开发12 · I²C OLED / SSD1306 · 教学示例依据 081501/APP/Driver/OLED 整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

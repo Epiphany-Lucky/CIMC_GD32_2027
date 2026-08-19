@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发：RTC 实时时钟与时间管理</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="rtc">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">RTC 实时时钟与时间管理</h1>
+    <p class="subtitle">从 32.768 kHz 振荡，到可显示、可通信、可记录的真实日期和时间</p>
+    <div class="course-meta"><span class="pill">GD32F470VE</span><span class="pill">LXTAL</span><span class="pill">备份寄存器</span><span class="pill">时间戳</span></div>
+</div></header>
+<nav class="top-nav"><ul>
+    <li><a class="active" href="#goal">学习目标</a></li>
+    <li><a href="#from-zero">从零理解</a></li>
+    <li><a href="#clock">时钟链</a></li>
+    <li><a href="#prescaler">分频计算</a></li>
+    <li><a href="#backup">首次配置</a></li>
+    <li><a href="#api">驱动接口</a></li>
+    <li><a href="#convert">BCD 与读写</a></li>
+    <li><a href="#timestamp">时间戳</a></li>
+    <li><a href="#application">应用层</a></li>
+    <li><a href="#debug">调试验收</a></li>
+</ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">系统工程扩展 · RTC 第一课</p>
+        <h2>RTC 不只是“读取一个时间结构体”，而是一条从低速时钟到业务记录的完整数据链。</h2>
+        <p>本课依据 <span class="inline-code">081501/APP/Driver/RTC</span>、<span class="inline-code">APP_Task.c</span>、<span class="inline-code">APP_Ascll.c</span> 和 <span class="inline-code">APP_TF.c</span> 重新组织。我们保留 <span class="inline-code">RTC_Init()</span>、<span class="inline-code">rtc_set_time()</span>、<span class="inline-code">rtc_get_time()</span>、<span class="inline-code">rtc_show_time()</span>、<span class="inline-code">bw_get_time()</span> 和 <span class="inline-code">bw_set_time()</span> 等定义名称，但代码会拆成适合教学的底层、驱动和应用片段。</p>
+        <div class="callout success"><strong>本课的最终闭环</strong>上电后 RTC 保持计时；UART 通过 <span class="inline-code">my_printf()</span> 打印时间；OLED 显示时间；RS485 协议可以读取或修改时间；报警和日志使用 Unix 时间戳保存到 Flash 或 SD 卡。</div>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：RTC 是设备的“不会忘记时间的钟表”</h2>
+        <p class="section-lead">如果刚接触单片机，可以先把 RTC 想成设备内部的一只独立钟表。CPU 像办公室里的工作人员，工作时可以用 SysTick 计算毫秒；RTC 则像墙上的挂钟，即使工作人员暂时休息、主循环没有一直运行，它仍然按照自己的低速时钟继续走。CPU 需要知道现在几点时，只是去读取挂钟的当前刻度。</p>
+        <div class="analogy-card"><strong>一个完整的钟表对应关系</strong><p>32.768 kHz 晶振像钟表内部稳定摆动的摆轮；预分频器像齿轮组，把很快的摆动逐级降下来；RTC 秒计数器像秒针；日期寄存器像日历；备份寄存器像“已经校准过”的标签。标签存在时，普通复位不会再次把时间改回默认值；标签不存在时，系统才认为这是第一次初始化。</p></div>
+        <h3>1. RTC 与 SysTick 不是同一类时间</h3>
+        <div class="term-grid"><div class="term-card"><strong>SysTick</strong><span>通常由系统主时钟驱动，适合 1 ms 任务调度、超时判断和软件延时；复位后计数通常重新开始。</span></div><div class="term-card"><strong>RTC</strong><span>由低速时钟驱动，适合年月日时分秒、定时唤醒和掉电保持；需要配合备用电源或备份域设计。</span></div><div class="term-card"><strong>时间戳</strong><span>把日期时间转换成一个连续的秒数，便于比较先后、计算间隔和存入协议或日志。</span></div></div>
+        <h3>2. 为什么“读出时间”不等于“时间已经能用”</h3>
+        <p>底层 RTC 读出来的字段只是硬件保存的年月日时分秒。应用层还要决定如何显示、如何传输、如何保存，以及如何判断两个时间谁更早。例如 OLED 需要字符串格式，RS485 需要协议约定的字节序，报警记录需要稳定的时间戳，文件名可能需要 <span class="inline-code">20260818_143000.TXT</span> 这样的格式。相同的底层时间，在不同应用中会被转换成不同的表达形式。</p>
+        <div class="misconception"><strong>常见误解：RTC 初始化函数每次上电都应该设置默认时间。</strong><p>如果每次复位都执行默认设置，设备会在看门狗复位、软件复位或下载程序后回到旧时间，所有日志先后关系都会失真。本工程用 <span class="inline-code">RTC_BKP0</span> 保存初始化标志，把“第一次配置”与“后续恢复运行”分开。</p></div>
+    </div></section>
+
+    <section id="clock" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一层：从 LXTAL 到 1 秒节拍</h2>
+        <p class="section-lead">学习 RTC 时，不要从 API 名称开始背。先追踪频率经过了什么：外部低速晶振提供原始节拍，异步预分频器和同步预分频器共同把频率降到 1 Hz，RTC 的日历逻辑再用每个 1 Hz 节拍推进秒、分、时、日、月和年。</p>
+        <div class="flow"><div class="flow-box">LXTAL<br><small>32.768 kHz</small></div><div class="flow-arrow">→</div><div class="flow-box">异步预分频<br><small>0x7F</small></div><div class="flow-arrow">→</div><div class="flow-box">同步预分频<br><small>0xFF</small></div><div class="flow-arrow">→</div><div class="flow-box">1 Hz<br><small>每秒一次</small></div><div class="flow-arrow">→</div><div class="flow-box">日历寄存器<br><small>年月日时分秒</small></div></div>
+        <div class="cause-chain"><div><strong>时钟源</strong>——<span class="inline-code">rtc_pre_config()</span> 打开 LXTAL，并将 RTC 时钟源切换到 <span class="inline-code">RCU_RTCSRC_LXTAL</span>。</div><div><strong>外设时钟</strong>——打开 <span class="inline-code">RCU_RTC</span>，再等待 RTC 寄存器与 APB 时钟域同步。</div><div><strong>日历配置</strong>——<span class="inline-code">rtc_setup()</span> 给出分频、年月日、星期、24 小时制和初始时分秒。</div><div><strong>业务读取</strong>——<span class="inline-code">rtc_get_time()</span> 把寄存器内容整理到 <span class="inline-code">rtc_parameter_struct</span>，上层再决定显示或保存格式。</div></div>
+        <div class="code-container"><div class="code-header"><span>RTC.c · 时钟源配置的教学重写</span><button class="copy-btn" data-target="rtc-clock-config">复制代码</button></div><pre><code id="rtc-clock-config">void rtc_pre_config(void)
+{
+    /* 复位备份域，确保时钟源切换处于可控状态 */
+    rcu_bkp_reset_enable();
+    rcu_bkp_reset_disable();
+
+    /* 打开外部 32.768 kHz 低速晶振，并等待稳定 */
+    rcu_osci_on(RCU_LXTAL);
+    if (SUCCESS != rcu_osci_stab_wait(RCU_LXTAL))
+        return;
+
+    /* 选择 LXTAL 作为 RTC 时钟源 */
+    rcu_rtc_clock_config(RCU_RTCSRC_LXTAL);
+    rcu_periph_clock_enable(RCU_RTC);
+    rtc_register_sync_wait();
+}</code></pre></div>
+        <p>这里的每一步都有因果关系：没有低速振荡，RTC 没有输入节拍；没有选择 RTC 时钟源，外部晶振不会进入 RTC；没有同步等待，CPU 可能在 RTC 的影子寄存器还没有更新完成时读取旧值。驱动函数看起来只是几行 API，背后却是在协调两个不同的时钟域。</p>
+    </div></section>
+
+    <section id="prescaler" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二层：把 32.768 kHz 分成每秒一次</h2>
+        <p class="section-lead">预分频器的数值表示“除以数值加一”，不是直接表示除以数值。工程定义 <span class="inline-code">RTC_ASYNC_PRESCALER 0x7F</span> 和 <span class="inline-code">RTC_SYNC_PRESCALER 0xFF</span>，对应 128 和 256 两级分频。</p>
+        <div class="formula"><strong>RTC 输出频率</strong><span>f<sub>RTC</sub> = 32768 ÷ ((0x7F + 1) × (0xFF + 1)) = 32768 ÷ (128 × 256) = 1 Hz</span></div>
+        <div class="grid grid-3"><article class="info-card"><h3>为什么是 32.768 kHz</h3><p>这是钟表和低功耗计时中常见的频率，因为它等于 2<sup>15</sup> Hz，可以通过多级二进制分频准确得到 1 Hz。</p></article><article class="info-card"><h3>异步分频做什么</h3><p>先降低输入节拍，减少后级同步逻辑的工作频率，适合低功耗域的时钟处理。</p></article><article class="info-card"><h3>同步分频做什么</h3><p>继续把节拍变成日历逻辑需要的频率，最后每得到一个有效节拍，秒计数器推进一次。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>RTC.c · 分频定义与初始化参数</span><button class="copy-btn" data-target="rtc-prescaler-code">复制代码</button></div><pre><code id="rtc-prescaler-code">#define RTC_ASYNC_PRESCALER    0x7F
+#define RTC_SYNC_PRESCALER     0xFF
+
+static void rtc_parameter_prepare(void)
+{
+    rtc_initpara.factor_asyn = RTC_ASYNC_PRESCALER;
+    rtc_initpara.factor_syn  = RTC_SYNC_PRESCALER;
+    rtc_initpara.display_format = RTC_24HOUR;
+    rtc_initpara.am_pm = RTC_AM;
+}</code></pre></div>
+        <div class="callout warning"><strong>不要随意改分频</strong>如果分频总乘积不是 32768，RTC 的“1 秒”就不再是真实的一秒；如果外部晶振频率与设计值不同，长时间运行会产生走快或走慢。调试时要区分“读取逻辑错误”和“晶振频率误差”。</div>
+    </div></section>
+
+    <section id="backup" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三层：为什么要用备份寄存器判断首次配置</h2>
+        <p class="section-lead">RTC 的时间寄存器和备份寄存器属于备份域。普通软件复位不会自动代表“时间丢失”，所以驱动需要一个可以跨复位保留的标志来判断是否需要写入默认年月日时分秒。</p>
+        <div class="trace"><div class="trace-item"><div><h3>上电或备份域被清空</h3><p><span class="inline-code">RTC_BKP0</span> 不等于 <span class="inline-code">RTC_BKP_INIT_VALUE</span>，说明 RTC 还没有完成可信的首次配置。</p></div></div><div class="trace-item"><div><h3>第一次初始化</h3><p>执行 <span class="inline-code">rtc_pre_config()</span> 和 <span class="inline-code">rtc_setup()</span>，写入默认时间；初始化成功后写入标志值。</p></div></div><div class="trace-item"><div><h3>普通复位</h3><p><span class="inline-code">RTC_BKP0</span> 已经匹配，驱动只重新打开 RTC 外设时钟并等待同步，不覆盖当前时间。</p></div></div><div class="trace-item"><div><h3>人工校时</h3><p>调用 <span class="inline-code">rtc_set_time()</span> 重新写入日期时间，同时再次写入有效标志，确保后续复位继续保留新时间。</p></div></div></div>
+        <div class="code-container"><div class="code-header"><span>RTC.c · RTC_Init() 的教学模型</span><button class="copy-btn" data-target="rtc-init-code">复制代码</button></div><pre><code id="rtc-init-code">void RTC_Init(void)
+{
+    rcu_periph_clock_enable(RCU_PMU);
+    pmu_backup_write_enable();
+
+    if (RTC_BKP0 != RTC_BKP_INIT_VALUE)
+    {
+        /* 第一次配置：选择时钟源，再写入默认日历 */
+        rtc_pre_config();
+        rtc_setup();
+    }
+    else
+    {
+        /* 后续复位：不覆盖时间，只恢复访问并等待同步 */
+        rcu_periph_clock_enable(RCU_RTC);
+        rtc_register_sync_wait();
+    }
+
+    rcu_all_reset_flag_clear();
+}</code></pre></div>
+        <p>“备份寄存器标志”只回答一个问题：驱动是否已经执行过初始化。它不等于“时间绝对正确”。如果设备长时间没有备用电源、晶振没有起振、用户手动修改了系统时间，应用仍然需要提供校时和有效性检查机制。</p>
+    </div></section>
+
+    <section id="api" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四层：从 GD32 库到项目驱动接口</h2>
+        <p class="section-lead">GD32 标准外设库已经提供 <span class="inline-code">rtc_init()</span>、<span class="inline-code">rtc_current_time_get()</span> 和 <span class="inline-code">rtc_register_sync_wait()</span> 等底层函数。项目的 <span class="inline-code">RTC.c</span> 再向应用层提供更稳定、更容易理解的接口，应用层不需要知道 RTC 寄存器的位域布局。</p>
+        <div class="code-container"><div class="code-header"><span>RTC.h · 项目对外接口</span><button class="copy-btn" data-target="rtc-api-code">复制代码</button></div><pre><code id="rtc-api-code">#ifndef __RTC_H
+#define __RTC_H
+
+#include "HeaderFiles.h"
+
+extern volatile uint8_t g_rtc_wakeup_flag;
+
+void RTC_Init(void);
+void rtc_pre_config(void);
+void rtc_setup(void);
+void rtc_set_time(uint16_t year, uint8_t month, uint8_t date,
+                  uint8_t hour, uint8_t minute, uint8_t second);
+void rtc_get_time(rtc_parameter_struct *rtc_time);
+void rtc_show_time(void);
+
+#endif</code></pre></div>
+        <div class="source-map"><span>gd32f4xx_rtc.h：寄存器与结构体</span><span>RTC.c：时钟、备份和 BCD 封装</span><span>RTC.h：对外函数声明</span><span>APP_Task.c：时间戳和业务数据</span><span>APP_Ascll.c：明文时间命令</span><span>APP_TF.c：按日期生成文件名</span></div>
+        <div class="callout"><strong>分层边界</strong>底层库负责“寄存器怎样写”；RTC 驱动负责“工程怎样初始化和转换”；应用层负责“时间要显示、传输、记录还是用于唤醒”。如果在 <span class="inline-code">rtc_get_time()</span> 中直接写 OLED 文案，驱动就会被某一个应用绑死。</div>
+    </div></section>
+
+    <section id="convert" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五层：BCD、设置、读取和打印</h2>
+        <p class="section-lead">RTC 日历寄存器常以 BCD 形式存储十进制数字。例如十进制 26 用 BCD 表示为 <span class="inline-code">0x26</span>，而不是二进制整数 26 的 <span class="inline-code">0x1A</span>。底层库按照 BCD 约定写入和读取，项目驱动在接口边界把它转换为更适合 C 语言运算和显示的十进制字段。</p>
+        <div class="code-container"><div class="code-header"><span>RTC.c · BCD 与十进制互转</span><button class="copy-btn" data-target="rtc-bcd-code">复制代码</button></div><pre><code id="rtc-bcd-code">static uint8_t rtc_dec_to_bcd(uint8_t value)
+{
+    return (uint8_t)(((value / 10U) &lt;&lt; 4) | (value % 10U));
+}
+
+static uint8_t rtc_bcd_to_dec(uint8_t value)
+{
+    return (uint8_t)(((value &gt;&gt; 4) * 10U) + (value &amp; 0x0FU));
+}
+
+/* 26 → 0x26；0x26 → 26 */</code></pre></div>
+        <div class="grid grid-2"><article class="info-card"><h3>设置时间</h3><p><span class="inline-code">rtc_set_time(2026, 8, 18, 14, 30, 0)</span> 接收人类习惯的十进制参数，驱动负责计算星期、转换 BCD、调用 <span class="inline-code">rtc_init()</span> 并更新备份标志。</p></article><article class="info-card"><h3>读取时间</h3><p><span class="inline-code">rtc_get_time(&amp;time)</span> 先调用底层 <span class="inline-code">rtc_current_time_get()</span>，再把年、月、日、时、分、秒转换为十进制，供应用层直接使用。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>RTC.c · 读取和串口显示</span><button class="copy-btn" data-target="rtc-show-code">复制代码</button></div><pre><code id="rtc-show-code">void rtc_get_time(rtc_parameter_struct *rtc_time)
+{
+    if (rtc_time == NULL)
+        return;
+
+    rtc_current_time_get(rtc_time);
+    rtc_time-&gt;year = rtc_bcd_to_dec(rtc_time-&gt;year);
+    rtc_time-&gt;month = rtc_bcd_to_dec(rtc_time-&gt;month);
+    rtc_time-&gt;date = rtc_bcd_to_dec(rtc_time-&gt;date);
+    rtc_time-&gt;hour = rtc_bcd_to_dec(rtc_time-&gt;hour);
+    rtc_time-&gt;minute = rtc_bcd_to_dec(rtc_time-&gt;minute);
+    rtc_time-&gt;second = rtc_bcd_to_dec(rtc_time-&gt;second);
+}
+
+void rtc_show_time(void)
+{
+    rtc_parameter_struct time;
+
+    rtc_get_time(&amp;time);
+    my_printf(USART0,
+              "Current time: 20%02u-%02u-%02u %02u:%02u:%02u\\r\\n",
+              time.year, time.month, time.date,
+              time.hour, time.minute, time.second);
+}</code></pre></div>
+        <p><span class="inline-code">rtc_show_time()</span> 是一个很好的应用入口示例：它不直接访问 <span class="inline-code">RTC_TIME</span>、<span class="inline-code">RTC_DATE</span> 等寄存器，而是调用驱动读取结构体，再通过项目已有的 <span class="inline-code">my_printf(USART0, ...)</span> 输出。这样串口输出改变时，不需要把寄存器逻辑重新写一遍。</p>
+    </div></section>
+
+    <section id="timestamp" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六层：为什么应用层还要使用 Unix 时间戳</h2>
+        <p class="section-lead">年月日时分秒适合给人看，但不适合直接比较。例如“2026 年 8 月 18 日 23:59:59”和“2026 年 8 月 19 日 00:00:01”跨过了日期边界，若分别比较六个字段，代码会变得复杂。Unix 时间戳把时间转换成从 1970-01-01 00:00:00 开始累计的秒数，两个时间相减就可以得到秒级间隔。</p>
+        <div class="formula"><strong>时间戳的核心思想</strong><span>总秒数 = 完整天数 × 86400 + 当天小时 × 3600 + 当天分钟 × 60 + 当天秒</span></div>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · bw_get_time() 的教学重写</span><button class="copy-btn" data-target="unix-get-code">复制代码</button></div><pre><code id="unix-get-code">static uint8_t bw_is_leap_year(uint16_t year)
+{
+    if ((year % 400U) == 0U)
+        return 1U;
+    if ((year % 100U) == 0U)
+        return 0U;
+    return ((year % 4U) == 0U) ? 1U : 0U;
+}
+
+uint32_t bw_get_time(void)
+{
+    rtc_parameter_struct time;
+    uint32_t days = 0U;
+    uint16_t year;
+    uint16_t current_year;
+    uint8_t month;
+
+    rtc_get_time(&amp;time);
+    year = (uint16_t)(2000U + time.year);
+
+    for (current_year = 1970U; current_year &lt; year; current_year++)
+        days += (bw_is_leap_year(current_year) != 0U) ? 366U : 365U;
+    for (month = 1U; month &lt; time.month; month++)
+        days += bw_month_days(year, month);
+    days += (uint32_t)(time.date - 1U);
+
+    return days * 86400U
+         + (uint32_t)time.hour * 3600U
+         + (uint32_t)time.minute * 60U
+         + time.second;
+}</code></pre></div>
+        <p>这段算法有三个容易漏掉的边界：第一，RTC 工程字段中的 <span class="inline-code">year</span> 是相对 2000 年的两位年份，所以需要加回 2000；第二，日期从 1 开始计数，累计当前月之前的天数后还要加 <span class="inline-code">date - 1</span>；第三，二月天数取决于闰年。只要其中一个边界写错，错误可能要到跨年或月底才暴露。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · bw_set_time() 的反向拆分</span><button class="copy-btn" data-target="unix-set-code">复制代码</button></div><pre><code id="unix-set-code">void bw_set_time(uint32_t seconds)
+{
+    uint32_t days = seconds / 86400U;
+    uint32_t remain = seconds % 86400U;
+    uint16_t year = 1970U;
+    uint8_t month = 1U;
+
+    while (days &gt;= bw_year_days(year))
+    {
+        days -= bw_year_days(year);
+        year++;
+    }
+
+    while (days &gt;= bw_month_days(year, month))
+    {
+        days -= bw_month_days(year, month);
+        month++;
+    }
+
+    rtc_set_time(year, month, (uint8_t)(days + 1U),
+                 (uint8_t)(remain / 3600U),
+                 (uint8_t)((remain % 3600U) / 60U),
+                 (uint8_t)(remain % 60U));
+}</code></pre></div>
+        <div class="callout warning"><strong>时间戳不是万能的</strong>时间戳解决的是“如何连续计算时间”，没有解决“RTC 是否已经校准”。如果设备初始时间错误，转换算法可以非常准确地计算错误时间。因此设备仍然要提供首次校时、协议校时或人工校时入口。</div>
+    </div></section>
+
+    <section id="application" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">应用层一：让协议可以读取和修改 RTC</h2>
+        <p class="section-lead">底层驱动只提供设置和读取，真正的设备还需要把时间接入协议。当前工程的自定义协议使用 32 位大端 Unix 时间戳传输：设置命令携带 4 字节时间戳，设备调用 <span class="inline-code">bw_set_time()</span>；读取命令调用 <span class="inline-code">bw_get_time()</span>，再通过 <span class="inline-code">bw_Content()</span> 和 <span class="inline-code">RS485_Printf()</span> 回复。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · 时间协议命令的应用模型</span><button class="copy-btn" data-target="protocol-time-code">复制代码</button></div><pre><code id="protocol-time-code">case BW_COMMAND_SET_TIME:
+    /* 请求内容必须是 4 字节大端 Unix 时间戳 */
+    if (bw_request.content_len != 4U)
+    {
+        bw_send_error();
+    }
+    else
+    {
+        bw_set_time(bw_get_u32(bw_request.content));
+        bw_send_ok(bw_request.command);
+    }
+    return 1U;
+
+case BW_COMMAND_GET_TIME:
+{
+    uint32_t value32 = bw_get_time();
+
+    bw_content_start();
+    bw_Content(BW_CONTENT_U32, &amp;value32, 1U);
+    bw_send_reply(BW_TYPE_ACK, bw_request.command,
+                  bw_content, (uint8_t)bw_content_len);
+    return 1U;
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>UART/RS485 收到请求</h3><p><span class="inline-code">RS485_Buffer</span> 保存原始数据，<span class="inline-code">End_Task()</span> 和协议解析函数判断命令类型。</p></div></div><div class="trace-item"><div><h3>协议层完成翻译</h3><p>解析层只负责得到命令字、长度和内容，不直接写 RTC 寄存器。</p></div></div><div class="trace-item"><div><h3>应用层执行动作</h3><p><span class="inline-code">bw_set_time()</span> 调用 RTC 驱动完成校时，<span class="inline-code">bw_get_time()</span> 提供统一时间源。</p></div></div><div class="trace-item"><div><h3>回复发送</h3><p>先构造应答，再通过 <span class="inline-code">RS485_Printf()</span> 发送；涉及波特率切换或复位时，要等待回复发完后再执行。</p></div></div></div>
+        <h3>应用层二：明文命令更适合人工调试</h3>
+        <p><span class="inline-code">APP_Ascll.c</span> 中的明文协议可以把时间写成 <span class="inline-code">command:set_time=2026-08-18 14:30:00</span>，解析后检查年、月、日、时、分、秒的范围，再调用同一个 <span class="inline-code">rtc_set_time()</span>。二进制协议适合稳定设备通信，明文协议适合串口助手调试，但两者最后都应该汇聚到同一个 RTC 驱动接口，避免出现两套时间设置规则。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Ascll.c · 明文设置时间的教学模型</span><button class="copy-btn" data-target="ascii-time-code">复制代码</button></div><pre><code id="ascii-time-code">static uint8_t ac_set_time(const char *text)
+{
+    unsigned int year, month, date;
+    unsigned int hour, minute, second;
+    char tail;
+
+    if (text == NULL)
+        return 0U;
+    if (sscanf(text, "%u-%u-%u %u:%u:%u%c",
+               &amp;year, &amp;month, &amp;date,
+               &amp;hour, &amp;minute, &amp;second, &amp;tail) != 6)
+        return 0U;
+
+    if (year &lt; 2000U || year &gt; 2099U)
+        return 0U;
+    if (month == 0U || month &gt; 12U)
+        return 0U;
+    if (date == 0U || date &gt; ac_month_days((uint16_t)year, (uint8_t)month))
+        return 0U;
+    if (hour &gt; 23U || minute &gt; 59U || second &gt; 59U)
+        return 0U;
+
+    rtc_set_time((uint16_t)year, (uint8_t)month, (uint8_t)date,
+                 (uint8_t)hour, (uint8_t)minute, (uint8_t)second);
+    return 1U;
+}</code></pre></div>
+    </div></section>
+
+    <section id="record" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">应用层三：报警记录、Flash 和 SD 文件名</h2>
+        <p class="section-lead">时间真正产生价值，往往是在“某件事发生过”时把它记下来。报警记录不应只保存通道号和数值，还应该保存发生时刻；SD 卡文件名也可以使用当前日期，方便按天查找数据。RTC 因此成为 Flash、SD 和业务记录之间的共同时间源。</p>
+        <div class="code-container"><div class="code-header"><span>APP_Task.c · 报警记录的教学模型</span><button class="copy-btn" data-target="alarm-time-code">复制代码</button></div><pre><code id="alarm-time-code">typedef struct
+{
+    uint32_t time;       /* Unix 时间戳 */
+    uint8_t channel;     /* 发生报警的通道 */
+    float limit;         /* 报警阈值 */
+    float value;         /* 触发时的实际值 */
+} BW_AlarmRecord_t;
+
+static void bw_alarm_save_record(uint8_t channel,
+                                 float limit, float value)
+{
+    BW_AlarmRecord_t record;
+
+    record.time = bw_get_time();
+    record.channel = channel;
+    record.limit = limit;
+    record.value = value;
+
+    /* 教学模型：真实地址、擦除粒度和掉电策略需按工程定义 */
+    spi_flash_buffer_erase(BW_ALARM_DATA_ADDRESS, sizeof(record));
+    spi_flash_buffer_write((uint8_t *)&amp;record,
+                           BW_ALARM_DATA_ADDRESS,
+                           sizeof(record));
+}</code></pre></div>
+        <p>这里再次体现了分层：<span class="inline-code">bw_alarm_save_record()</span> 决定“发生报警时要记录什么”，<span class="inline-code">bw_get_time()</span> 决定“如何得到当前时刻”，SPI Flash 驱动决定“如何擦除和写入物理存储”。如果把三件事写在同一个函数里，后面换成 SD 卡或修改文件格式时就会很难维护。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>Flash 记录</h3><p>适合保存少量配置和固定大小记录；要考虑扇区擦除、写入次数、校验和与掉电中断。</p></article><article class="info-card"><h3>SD 日志</h3><p>适合保存大量连续数据；<span class="inline-code">APP_TF.c</span> 会读取 RTC 字段，生成日期或日期时间相关的文件名。</p></article><article class="info-card"><h3>串口输出</h3><p><span class="inline-code">rtc_show_time()</span> 或报警打印函数可以将时间转换成可读字符串，便于现场调试和问题复盘。</p></article></div>
+        <div class="callout warning"><strong>不要每个循环都写 Flash</strong>RTC 每秒都会变化，但这不意味着每秒都要擦写 Flash。实时数据可以留在 RAM，只有报警上升沿、配置变化或定时批量保存时才写入非易失存储。</div>
+    </div></section>
+
+    <section id="display" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">应用层四：OLED 显示与任务调度</h2>
+        <p class="section-lead">OLED 显示时间时，不能把每一次秒变化都理解成“立刻刷新整块屏幕”。比较好的任务设计是：RTC 负责提供数据，显示任务按自己的周期读取结构体并更新界面；I²C 刷屏可能耗时，应该放在普通任务中，不要塞进 RTC 或串口中断。</p>
+        <div class="code-container"><div class="code-header"><span>应用层 · OLED 时间任务的教学模型</span><button class="copy-btn" data-target="oled-time-code">复制代码</button></div><pre><code id="oled-time-code">void RTC_Display_Task(void)
+{
+    static uint8_t last_second = 0xFFU;
+    rtc_parameter_struct time;
+
+    rtc_get_time(&amp;time);
+    if (time.second == last_second)
+        return;
+    last_second = time.second;
+
+    OLED_ClearArea(0, 0, 128, 16);
+    oled_printf(0, 0, "%04u-%02u-%02u",
+                (uint16_t)(2000U + time.year),
+                time.month, time.date);
+    oled_printf(0, 2, "%02u:%02u:%02u",
+                time.hour, time.minute, time.second);
+    OLED_Refresh();
+}</code></pre></div>
+        <p>这段代码是应用层教学模型，重点不是要求你照抄某个 OLED 函数，而是观察任务边界：读取 RTC 后先判断秒是否变化，避免同一秒内重复刷屏；真正的显示函数仍然沿用 OLED 课程中已经学习的 <span class="inline-code">oled_printf()</span> 和 <span class="inline-code">OLED_Refresh()</span>。如果设备还要显示 ADC、报警和通信状态，应当设计页面刷新策略，而不是让多个任务同时清屏。</p>
+        <div class="cause-chain"><div><strong>初始化阶段</strong>——<span class="inline-code">Function.c</span> 先完成 Flash、RTC 和应用任务初始化，再开放协议和周期任务。</div><div><strong>周期阶段</strong>——<span class="inline-code">UsrFunction()</span> 按调度周期执行显示、采集、报警和通信任务。</div><div><strong>事件阶段</strong>——协议设置时间后置位页面刷新标志，OLED 任务在普通上下文中更新显示。</div><div><strong>记录阶段</strong>——报警任务使用同一个 <span class="inline-code">bw_get_time()</span>，保证屏幕、协议和 Flash 记录看到的是同一时间源。</div></div>
+    </div></section>
+
+    <section id="common" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">把 RTC 放回完整工程：一条可追踪的调用链</h2>
+        <p class="section-lead">学习到这里，RTC 不应再是一个孤立外设。它应该被放回前面课程已经建立的“工程—时基—调度—驱动—应用”模型里。</p>
+        <div class="source-map"><span>Function.c：RTC_Init()</span><span>RTC.c：时钟与日历驱动</span><span>rtc_get_time：读取结构体</span><span>bw_get_time：转换时间戳</span><span>协议：设置/读取时间</span><span>OLED：显示当前时间</span><span>Flash/TF：记录时间</span></div>
+        <div class="code-container"><div class="code-header"><span>Function.c · 初始化顺序的教学模型</span><button class="copy-btn" data-target="function-init-code">复制代码</button></div><pre><code id="function-init-code">void System_Peripheral_Init(void)
+{
+    LED_Init();
+    Key_Init();
+    USART0_Init();
+    ADC_Sampling_Init();
+    DAC_PA4_Init();
+    spi_flash_init();
+    RTC_Init();
+
+    APP_Task_Init();
+    APP_Modbus_Init();
+    APP_Ascll_Init();
+}
+
+void UsrFunction(void)
+{
+    Key_Stat();
+    RS485_Task();
+    RTC_Display_Task();
+    BW_Task();
+    AC_Task();
+    Flash_Task();
+}</code></pre></div>
+        <div class="callout"><strong>初始化先后也有意义</strong>应用任务如果在 RTC 尚未准备好时读取时间，得到的可能是未同步或未校准数据；协议如果在业务状态恢复前就接收设置命令，也可能覆盖尚未加载完成的参数。工程中 <span class="inline-code">Function.c:34-37</span> 的初始化顺序，正是把外设、应用状态和协议入口按依赖关系串起来。</div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">调试与实验验收</h2>
+        <p class="section-lead">RTC 的调试不能只看“屏幕上有没有数字”。要从时钟源、初始化分支、数据表示和应用输出四个方向逐层确认。</p>
+        <div class="debug-list"><div class="debug-item"><strong>1</strong><div><h3>时间完全不走</h3><p>检查 LXTAL 是否起振、<span class="inline-code">rcu_osci_stab_wait(RCU_LXTAL)</span> 是否成功、RTC 时钟源是否选择正确，以及是否忘记打开 <span class="inline-code">RCU_RTC</span>。</p></div></div><div class="debug-item"><strong>2</strong><div><h3>每次复位都回到默认时间</h3><p>检查 <span class="inline-code">RTC_BKP0</span> 是否被备份域复位、是否每次都无条件调用 <span class="inline-code">rtc_setup()</span>，以及备用电源和硬件连接是否满足设计。</p></div></div><div class="debug-item"><strong>3</strong><div><h3>年份或月份显示异常</h3><p>确认底层 BCD 与应用层十进制转换只做一次；检查显示时是否正确加回 2000，而不是重复转换或把 <span class="inline-code">0x26</span> 当成普通二进制值。</p></div></div><div class="debug-item"><strong>4</strong><div><h3>时间戳跨月底错误</h3><p>重点测试闰年、2 月 28/29 日、大小月、跨年和当天 23:59:59 到次日 00:00:00，检查 <span class="inline-code">date - 1</span> 与月份天数表。</p></div></div><div class="debug-item"><strong>5</strong><div><h3>协议校时后 OLED 没变化</h3><p>确认协议已经调用 <span class="inline-code">rtc_set_time()</span>，显示任务是否读取同一个 RTC，是否因为“秒未变化”判断而暂时没有刷新页面。</p></div></div><div class="debug-item"><strong>6</strong><div><h3>日志时间相同或倒退</h3><p>检查记录是否取自同一个 <span class="inline-code">bw_get_time()</span>，是否在时间校准时允许业务继续写入，以及 Flash/SD 写入是否发生在时间读取之前。</p></div></div></div>
+        <div class="exercise-board"><div><span class="level-badge">实验 1</span><h3>串口显示 RTC</h3><p>完成 <span class="inline-code">RTC_Init()</span> 后周期调用 <span class="inline-code">rtc_show_time()</span>，使用串口助手观察时间每秒变化一次。</p><strong>验收：</strong>复位后时间不回到默认值，输出格式稳定。</div><div><span class="level-badge">实验 2</span><h3>人工校时</h3><p>通过 <span class="inline-code">rtc_set_time()</span> 写入一个明确时间，再读取验证年月日、星期和时分秒。</p><strong>验收：</strong>设置后立即得到正确时间，跨分钟和跨日继续递增。</div><div><span class="level-badge">实验 3</span><h3>协议与时间戳</h3><p>实现读取时间戳、设置时间戳，并把同一时间同时输出到串口和 OLED。</p><strong>验收：</strong>串口显示、OLED 显示和日志记录使用同一时间源。</div><div><span class="level-badge">实验 4</span><h3>边界测试</h3><p>测试闰年 2 月、月底、跨年和错误日期输入，记录每次输入、驱动结果和最终显示。</p><strong>验收：</strong>非法日期被拒绝，合法日期能够正确进入 RTC。</div></div>
+        <div class="quiz"><h3>自测：为什么不能把 RTC 的时间直接当成普通二进制整数显示？</h3><button class="quiz-option">A. 因为 RTC 日历字段可能以 BCD 表示，需要先转换为十进制</button><button class="quiz-option">B. 因为 RTC 不能被 CPU 读取</button><button class="quiz-option">C. 因为时间只能通过 OLED 显示</button><div class="quiz-answer">答案：A。底层寄存器和标准库可能按 BCD 保存字段，驱动接口需要把它转换成应用层能够直接计算和显示的十进制值。</div></div>
+    </div></section>
+</main>
+<div class="callout" style="max-width:1100px;margin:0 auto 28px"><strong>下一课：SD 卡与 FATFS</strong>继续学习从 SDIO 扇区读写、diskio 适配到 FatFs 文件和应用层日志：<a href="../../嵌入式开发：SD卡与FATFS/HTML/index.html">进入《SD 卡与 FATFS 文件系统》</a>。</div>
+<footer class="footer">GD32 RTC 实时时钟与时间管理 · 依据 081501 工程重新组织 · 后续接入低功耗与 Bootloader 课程</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

@@ -1,0 +1,239 @@
+version: "4.1"
+name: CIMC_GD32_LED_driver
+type: ARM
+deviceName: null
+packDir: null
+srcDirs: []
+virtualFolder:
+  name: <virtual_root>
+  files: []
+  folders:
+    - name: User
+      files:
+        - path: ../User/gd32f4xx_it.c
+        - path: ../User/main.c
+        - path: ../User/systick.c
+      folders: []
+    - name: HardWare
+      files:
+        - path: ../HardWare/LED/LED.c
+        - path: ../HardWare/UART/Usart.c
+        - path: ../HardWare/OLED/OLED.c
+        - path: ../HardWare/Bootloader/boot_flash.c
+        - path: ../HardWare/Bootloader/boot_param.c
+        - path: ../HardWare/Bootloader/Bootloader.c
+      folders: []
+    - name: Protocol
+      files:
+        - path: ../Protocol/Bootloader/boot_crc32.c
+        - path: ../Protocol/Send_Ask/Send_Ask.c
+      folders: []
+    - name: Function
+      files:
+        - path: ../Function/Function.c
+        - path: ../Function/APP_Bootloader.c
+        - path: ../Function/APP_Rollback.c
+      folders: []
+    - name: HeaderFiles
+      files:
+        - path: ../HeaderFiles/HeaderFiles.h
+      folders: []
+    - name: Delay
+      files: []
+      folders: []
+    - name: System
+      files: []
+      folders: []
+    - name: CMSIS
+      files:
+        - path: ../CMSIS/GD/GD32F4xx/Source/system_gd32f4xx.c
+      folders: []
+    - name: Library
+      files:
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_adc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_can.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_crc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_ctc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_dac.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_dbg.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_dci.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_dma.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_enet.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_exmc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_exti.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_fmc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_fwdgt.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_gpio.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_i2c.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_ipa.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_iref.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_misc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_pmu.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_rcu.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_rtc.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_sdio.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_spi.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_syscfg.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_timer.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_tli.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_trng.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_usart.c
+        - path: ../Library/GD32F4xx_standard_peripheral/Source/gd32f4xx_wwdgt.c
+      folders: []
+    - name: Startup
+      files:
+        - path: ../CMSIS/GD/GD32F4xx/Source/ARM/startup_gd32f450_470.s
+      folders: []
+    - name: Readme
+      files:
+        - path: ../01 Readme/Readme.txt
+      folders: []
+    - name: ::CMSIS
+      files: []
+      folders: []
+dependenceList: []
+outDir: build
+miscInfo:
+  uid: 4e73f894d12256524a0ba078a47dda61
+targets:
+  CIMC_GD32_LED_driver:
+    cppPreprocessAttrs:
+      defineList:
+        - USE_STDPERIPH_DRIVER
+        - GD32F470
+      incList:
+        - ../CMSIS
+        - ../Startup
+        - ../Library/GD32F4xx_standard_peripheral/Include
+        - ../User
+        - ../HeaderFiles
+        - ../Function
+        - ../HardWare/LED
+        - ../CMSIS/GD/GD32F4xx/Include
+        - ../Protocol/Bootloader
+        - ../HardWare/UART
+        - ../HardWare/OLED
+        - ../HardWare/Bootloader
+        - ../Protocol/Send_Ask
+        - .cmsis/include
+        - RTE/_CIMC_GD32_LED_driver
+      libList: []
+    excludeList: []
+    settings:
+      debugger: cortex-debug
+    toolchain: AC5
+    toolchainConfigMap:
+      AC5:
+        archExtensions: ""
+        cpuType: Cortex-M4
+        floatingPointHardware: single
+        options:
+          version: 4
+          afterBuildTasks: []
+          asm-compiler:
+            defines: []
+          beforeBuildTasks: []
+          c/cpp-compiler:
+            CXX_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            C_FLAGS: --diag_suppress=1 --diag_suppress=1295
+            c99-mode: true
+            gnu-extensions: true
+            one-elf-section-per-function: true
+            optimization: level-0
+            warnings: all-warnings
+          global:
+            output-debug-info: enable
+            use-microLIB: true
+          linker:
+            $outputTaskExcludes:
+              - .bin
+            output-format: elf
+            ro-base: "0x08000000"
+            rw-base: "0x20000000"
+            xo-base: ""
+        scatterFilePath: ""
+        storageLayout:
+          RAM:
+            - id: 1
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 3
+              isChecked: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              noInit: false
+              tag: RAM
+            - id: 1
+              isChecked: true
+              mem:
+                size: "0x30000"
+                startAddr: "0x20000000"
+              noInit: false
+              tag: IRAM
+            - id: 2
+              isChecked: false
+              mem:
+                size: "0x10000"
+                startAddr: "0x10000000"
+              noInit: false
+              tag: IRAM
+          ROM:
+            - id: 1
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 3
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: ROM
+            - id: 1
+              isChecked: true
+              isStartup: true
+              mem:
+                size: "0x10000"
+                startAddr: "0x8000000"
+              tag: IROM
+            - id: 2
+              isChecked: false
+              isStartup: false
+              mem:
+                size: "0x0"
+                startAddr: "0x0"
+              tag: IROM
+        useCustomScatterFile: false
+    uploadConfigMap:
+      JLink:
+        baseAddr: ""
+        bin: ""
+        cpuInfo:
+          cpuName: "null"
+          vendor: "null"
+        otherCmds: ""
+        proType: 1
+        speed: 8000
+    uploader: JLink

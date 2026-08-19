@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发10：Modbus与自定义协议</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="10">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">RS485 协议层：Modbus、Send_Ask 与 ASCLL</h1>
+    <p class="subtitle">从一段接收字节到三类协议识别、解析、业务处理和回复发送</p>
+    <div class="course-meta"><span class="pill">USART1 / RS485</span><span class="pill">End_Task</span><span class="pill">CRC-16/MODBUS</span><span class="pill">协议分层</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#transport">传输入口</a></li><li><a href="#dispatch">统一分发</a></li><li><a href="#modbus-frame">Modbus 帧</a></li><li><a href="#modbus-data">Modbus 数据区</a></li><li><a href="#custom-frame">自定义帧</a></li><li><a href="#custom-app">自定义应用</a></li><li><a href="#ascii-frame">ASCLL 明文</a></li><li><a href="#common">统一应用</a></li><li><a href="#debug">实验验收</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">主线第 04 课 · 从字节流进入协议层</p>
+        <h2>UART 只负责收到字节，协议层负责判断这些字节属于谁、代表什么以及应该怎样回复。</h2>
+        <p>本课依据 <span class="inline-code">081501/APP/Protocol/Modbus</span>、<span class="inline-code">Send_Ask</span>、<span class="inline-code">ASCLL</span> 以及 <span class="inline-code">APP_End.c</span>、<span class="inline-code">APP_Modbus.c</span>、<span class="inline-code">APP_Task.c</span> 重新编写。工程中的三条协议分支统一放在一份课件中讲解：Modbus RTU、<span class="inline-code">Send_Ask</span> 自定义十六进制文本协议，以及 <span class="inline-code">ASCLL</span> 的 <span class="inline-code">command:</span> 明文协议。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：协议就是给字节安排“身份、边界和含义”</h2>
+        <p class="section-lead">初学者看到串口收到一串十六进制数时，常会问：“这些数字到底是什么？”答案是：单独的字节没有业务含义，只有放进协议规定的帧结构后，才可能被解释成设备地址、命令、数据、校验或结束标志。协议做的事情，就是让发送方和接收方对同一串字节拥有相同的解释规则。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：邮局分拣三种不同格式的包裹</strong><p>RS485 像一条传送带，所有包裹都从同一条传送带到达。Modbus 包裹按“地址—功能—数据—校验”贴标签；Send_Ask 包裹以 A5 B6 开头、B6 A5 结尾，并且内容用十六进制字符表示；ASCLL 包裹则在外面写着 `command:`，内容是人能读的文字。前台必须按照规则逐个识别，确认某个包裹属于哪一类后，才能交给对应的业务部门。</p></div>
+        <h3>1. 协议处理不是一个函数，而是五层链</h3>
+        <div class="cause-chain"><div><strong>物理传输层</strong>——USART1、RS485 收发器和方向脚把电信号变成字节。</div><div><strong>接收缓存层</strong>——DMA/中断将字节保存到 <span class="inline-code">RS485_Buffer</span>，用 <span class="inline-code">RS485_Len</span> 和 <span class="inline-code">RS485_Flag</span> 表示一帧暂时收完。</div><div><strong>协议识别层</strong>——<span class="inline-code">End_Task()</span> 判断这批数据像 Modbus、Send_Ask 还是 ASCLL。</div><div><strong>协议解析层</strong>——检查帧头、长度、地址、版本、CRC，并把原始字节整理成结构体。</div><div><strong>业务应用层</strong>——读取 ADC、修改 DAC、保存 Flash、更新报警、发送 OLED 状态或组装协议回复。</div></div>
+        <h3>2. 为什么三类协议必须放在同一个入口管理</h3>
+        <p>三类协议共享同一条 RS485 物理链路和同一组接收变量。如果每个协议都在自己的任务里独立读取 <span class="inline-code">RS485_Buffer</span>，就可能出现两个任务同时消费一帧、前一个协议已经清零标志而后一个协议读不到数据、或者错误报文被重复回复的问题。统一入口的意义不是把所有代码揉成一团，而是明确“谁先识别、谁获得数据所有权、识别失败后交给谁继续判断”。</p>
+        <div class="term-grid"><div class="term-card"><strong>帧边界</strong><span>判断一帧从哪里开始、在哪里结束，可能依赖帧头、长度、尾标志或 T3.5。</span></div><div class="term-card"><strong>语法校验</strong><span>检查字段位置、长度、版本、字符集和功能码是否合法。</span></div><div class="term-card"><strong>语义处理</strong><span>把合法请求转换为读取、写入、采样、保存、回复等业务动作。</span></div></div>
+        <div class="misconception"><strong>常见误解：CRC 正确就一定是本设备的有效命令。</strong><p>CRC 只能说明这批字节在传输中满足校验算法，不能说明地址属于本设备、功能码被支持、参数范围正确或业务执行成功。协议必须分层检查：格式、完整性、地址、权限、参数和业务状态。</p></div>
+    </div></section>
+
+    <section id="transport" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：从 RS485 接收区进入协议入口</h2><p class="section-lead">协议解析从来不是直接读取 UART 数据寄存器，而是消费串口驱动已经整理好的“完整接收片段”。</p>
+        <div class="signal-strip"><div><strong>USART1</strong><span>PA2 / PA3</span></div><div><strong>方向脚</strong><span>PA1</span></div><div><strong>缓冲区</strong><span>RS485_Buffer</span></div><div><strong>长度</strong><span>RS485_Len</span></div><div><strong>完成标志</strong><span>RS485_Flag</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Function/APP_End.c · 统一入口教学重写</span><button class="copy-btn" data-target="end-task">复制代码</button></div><pre><code id="end-task">void End_Task(void)
+{
+    if (RS485_Flag == 0U)
+    {
+        return;                         /* 没有完整接收片段，暂不解析 */
+    }
+
+    if (MD_Task() == 0U)                /* 先尝试 Modbus */
+    {
+        if (bw_jie_xi() == 0U)          /* 再尝试 A5B6 自定义协议 */
+        {
+            if (ac_jie_xi() == 0U)      /* 最后尝试 command: 明文协议 */
+            {
+                RS485_Printf("none\\r\\n");
+                RS485_Flag = 0U;
+                RS485_Len = 0U;
+            }
+        }
+    }
+
+    BW_Task();                          /* 处理已解析的自定义业务 */
+    AC_Task();                          /* 处理已解析的明文业务 */
+}</code></pre></div>
+        <div class="callout warning"><strong>协议识别和业务处理要分开</strong><span class="inline-code">md_jie_xi()</span>、<span class="inline-code">bw_jie_xi()</span>、<span class="inline-code">ac_jie_xi()</span> 负责识别和整理请求；<span class="inline-code">APP_Modbus.c</span>、<span class="inline-code">APP_Task.c</span> 和 <span class="inline-code">APP_Ascll.c</span> 再根据状态执行具体业务。这样协议层不会直接决定 ADC、Flash 或 DAC 的所有细节。</div>
+    </div></section>
+
+    <section id="dispatch" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：为什么识别顺序是 Modbus → Send_Ask → ASCLL</h2><p class="section-lead">同一条总线上的数据可能是二进制、十六进制文本或普通 ASCII。识别顺序必须有依据，否则一类协议的内容可能被另一类协议提前“认领”。</p>
+        <div class="trace"><div class="trace-item"><div><h3>第一关：Modbus</h3><p>检查长度、地址、功能码、CRC 或十六进制文本形式；若确认属于 Modbus，就由 Modbus 取得数据所有权。</p></div></div><div class="trace-item"><div><h3>第二关：Send_Ask</h3><p>检查输入是否为偶数个十六进制字符，转换后是否具有 <span class="inline-code">A5 B6 ... B6 A5</span> 的完整结构，并校验设备 ID、版本和 CRC。</p></div></div><div class="trace-item"><div><h3>第三关：ASCLL</h3><p>检查是否以 <span class="inline-code">command:</span> 开头、内容是否都是可打印 ASCII，并拆分命令名称和参数。</p></div></div><div class="trace-item"><div><h3>未识别内容</h3><p>普通未知字符串可以回复 <span class="inline-code">none\\r\\n</span>；疑似 Modbus 错帧或其他设备的合法帧应按工程规则保持静默。</p></div></div></div>
+        <div class="grid grid-3"><article class="info-card"><h3>数据所有权</h3><p>协议确认属于自己后，才清零 <span class="inline-code">RS485_Flag</span> 和 <span class="inline-code">RS485_Len</span>，防止下一协议再次处理同一帧。</p></article><article class="info-card"><h3>其他设备</h3><p>总线上的报文可能发给别的设备。确认格式合法但设备 ID 不属于本机时，应该静默忽略。</p></article><article class="info-card"><h3>错误分级</h3><p>格式错误、CRC 错误、地址错误、功能码错误和业务执行错误不应混成一个“失败”。</p></article></div>
+    </div></section>
+
+    <section id="modbus-frame" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：Modbus RTU 帧结构</h2><p class="section-lead">Modbus RTU 使用设备地址和功能码组织请求，常见帧由地址、功能码、数据区和 CRC 组成，帧之间依靠字符时间间隔区分。</p>
+        <div class="flow"><div class="flow-box">从机地址</div><div class="flow-arrow">→</div><div class="flow-box">功能码</div><div class="flow-arrow">→</div><div class="flow-box">数据区</div><div class="flow-arrow">→</div><div class="flow-box">CRC 低字节</div><div class="flow-arrow">→</div><div class="flow-box">CRC 高字节</div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Protocol/Modbus/Modbus.h · 请求结构体</span><button class="copy-btn" data-target="modbus-request">复制代码</button></div><pre><code id="modbus-request">typedef struct
+{
+    uint8_t address;             /* 请求中的从机地址 */
+    uint8_t function;            /* 功能码 */
+    uint16_t read_address;       /* 读取起始地址 */
+    uint16_t read_quantity;      /* 读取数量 */
+    uint16_t write_address;      /* 写入起始地址 */
+    uint16_t write_quantity;     /* 写入数量 */
+    uint16_t value;              /* 单个写入值 */
+    uint8_t byte_count;          /* 批量写入字节数 */
+    const uint8_t *data;         /* 批量数据区 */
+    uint16_t data_len;           /* 数据区长度 */
+} MD_Request_t;</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>地址</h3><p>确定哪一个从机需要响应。广播地址通常只允许执行规定的写操作，不能让所有设备同时回复。</p></article><article class="info-card"><h3>功能码</h3><p>告诉从机本次请求是读取线圈、读取寄存器、写入单点还是写入多个数据。</p></article><article class="info-card"><h3>CRC</h3><p>检测传输中的比特错误。CRC 正确只是必要条件，仍需检查地址、功能码和参数范围。</p></article></div>
+        <div class="callout"><strong>工程兼容点</strong>本工程的 <span class="inline-code">md_jie_xi()</span> 既考虑标准二进制 RTU，也考虑十六进制文本形式，便于使用串口助手进行人工测试；教学时要明确“文本是测试表示，真正的 Modbus RTU 仍然是字节帧”。</div>
+    </div></section>
+
+    <section id="modbus-data" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：Modbus 数据区和业务映射</h2><p class="section-lead">协议解析得到请求后，还要把地址映射到真实业务数据。Modbus 的四类数据区是协议视角，ADC、报警、DAC、RTC 和 Flash 是应用视角，中间需要一个清晰的映射层。</p>
+        <div class="register-grid"><div class="register-cell"><strong>md_coils</strong><span>线圈区，通常可读写，保存 0/1 控制状态。</span></div><div class="register-cell"><strong>md_discrete_inputs</strong><span>离散输入区，通常只读，保存外部状态。</span></div><div class="register-cell"><strong>md_holding_registers</strong><span>保持寄存器区，可保存参数、阈值和控制值。</span></div><div class="register-cell"><strong>md_input_registers</strong><span>输入寄存器区，保存采样值、时间和设备状态。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Protocol/Modbus/Modbus.h · 数据类型转换接口</span><button class="copy-btn" data-target="modbus-content">复制代码</button></div><pre><code id="modbus-content">#define MD_CONTENT_RAW    0U
+#define MD_CONTENT_U8     1U
+#define MD_CONTENT_U16    2U
+#define MD_CONTENT_U32    3U
+#define MD_CONTENT_S32    4U
+#define MD_CONTENT_FLOAT  5U
+#define MD_CONTENT_BITS   6U
+
+void md_content_start(void);
+void md_Content(uint8_t type, const void *data, uint16_t count);
+void md_exchange(uint8_t area, uint16_t address,
+                 uint8_t type, const void *data, uint16_t count);</code></pre></div>
+        <p class="section-lead">例如 ADC 产生的浮点电压不能直接假设对方会理解 C 语言的内存布局。<span class="inline-code">md_exchange()</span> 负责按照协议约定把 U16、U32、S32、FLOAT 或 BIT 转换成寄存器和线圈中的字节顺序。应用层再通过 <span class="inline-code">md_ji_cun_qi_maker()</span> 周期刷新输入寄存器，让 Modbus 查询看到的是最新业务状态。</p>
+        <div class="callout warning"><strong>异常回复要有标准格式</strong>当功能码不支持、地址越界、数量非法或设备暂时忙时，不要随意返回一段字符串。工程通过 <span class="inline-code">MD_Exception()</span> 将原功能码加异常标志，并附上标准异常码。</div>
+    </div></section>
+
+    <section id="custom-frame" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：Send_Ask 自定义十六进制文本帧</h2><p class="section-lead">这套自定义协议在 RS485 上发送的是可打印的十六进制字符，但字符背后代表一帧二进制结构。接收时先把两个字符还原为一个字节，再按固定字段解析。</p>
+        <div class="flow"><div class="flow-box">A5 B6</div><div class="flow-arrow">→</div><div class="flow-box">设备 ID 2B</div><div class="flow-arrow">→</div><div class="flow-box">类型 1B</div><div class="flow-arrow">→</div><div class="flow-box">命令 2B</div><div class="flow-arrow">→</div><div class="flow-box">长度/版本</div><div class="flow-arrow">→</div><div class="flow-box">内容</div><div class="flow-arrow">→</div><div class="flow-box">CRC + B6 A5</div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Protocol/Send_Ask/Send_Ask.h · 原定义名与状态</span><button class="copy-btn" data-target="bw-api">复制代码</button></div><pre><code id="bw-api">#define BW_STATE_IDLE     0U
+#define BW_STATE_RECEIVE  1U
+#define BW_STATE_REQUEST  2U
+#define BW_STATE_REPLY    3U
+#define BW_STATE_SEND     4U
+
+typedef struct
+{
+    uint16_t device_id;
+    uint8_t type;
+    uint16_t command;
+    uint8_t content_len;
+    uint8_t version;
+    uint8_t content[BW_CONTENT_SIZE];
+} BW_Frame_t;</code></pre></div>
+        <p class="section-lead">完整二进制帧的固定部分是：帧头 <span class="inline-code">A5 B6</span>、16 位设备 ID、帧类型、16 位命令字、内容长度、版本号、内容区、2 字节 CRC，最后是 <span class="inline-code">B6 A5</span> 帧尾。工程把 CRC 数值按高字节、低字节放入自定义帧；这与 Modbus RTU 在线路上的低字节、 高字节顺序不同，是必须特别标记的差异。</p>
+        <div class="code-container"><div class="code-header"><span>Send_Ask.c · 接收解析的关键顺序</span><button class="copy-btn" data-target="bw-parse">复制代码</button></div><pre><code id="bw-parse">uint8_t bw_jie_xi(void)
+{
+    if (RS485_Flag == 0U) return 0U;
+
+    /* 1. 确认偶数个十六进制字符，并转换为二进制 */
+    /* 2. 检查 A5 B6 帧头和 B6 A5 帧尾 */
+    /* 3. 检查设备 ID、广播 ID、内容长度和版本 */
+    /* 4. 计算 CRC，与帧内 CRC 比较 */
+    /* 5. 填写 bw_request，设置 BW_STATE_REQUEST */
+    return 1U;
+}</code></pre></div>
+        <div class="callout warning"><strong>广播和其他设备报文</strong><span class="inline-code">BW_DEVICE_ID_BROADCAST</span> 可以用于广播命令；如果帧属于其他设备，协议层应静默忽略，不要把它当成普通乱码回复 <span class="inline-code">none</span>。</div>
+    </div></section>
+
+    <section id="custom-app" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：自定义协议如何进入业务层</h2><p class="section-lead">解析层只得到设备 ID、类型、命令字和内容，真正的采样、参数保存、报警、升级和休眠由 <span class="inline-code">APP_Task.c</span> 中的应用任务完成。</p>
+        <div class="code-container"><div class="code-header"><span>APP/Function/APP_Task.c · 回复构造的教学模型</span><button class="copy-btn" data-target="bw-reply">复制代码</button></div><pre><code id="bw-reply">void BW_HandleRequest(void)
+{
+    if (bw_request.command == BW_COMMAND_GET_CURRENT)
+    {
+        bw_content_start();
+        bw_Content(BW_CONTENT_FLOAT,
+                   &amp;bw_channel_data.channel[BW_CHANNEL_CURRENT], 1U);
+        (void)bw_Reply(bw_request.device_id,
+                       BW_TYPE_ACK,
+                       bw_request.command,
+                       bw_content,
+                       (uint8_t)bw_content_len);
+        return;
+    }
+
+    /* 修改参数、写 Flash、复位或升级等动作由 APP_Task 决定 */
+    (void)bw_Error(bw_request.device_id);
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>请求已解析</h3><p><span class="inline-code">bw_state == BW_STATE_REQUEST</span>，应用可以读取 <span class="inline-code">bw_request</span>。</p></div></div><div class="trace-item"><div><h3>业务读取或修改</h3><p>读取 <span class="inline-code">bw_channel_data</span>、修改变比/阈值/DAC，或设置 Flash、报警、升级等 pending 标志。</p></div></div><div class="trace-item"><div><h3>组装回复</h3><p>使用 <span class="inline-code">bw_content_start()</span>、<span class="inline-code">bw_Content()</span>、<span class="inline-code">bw_Reply()</span> 或 <span class="inline-code">bw_Ok()</span> 形成逻辑回复。</p></div></div><div class="trace-item"><div><h3>发送和延后动作</h3><p><span class="inline-code">bw_reply_back()</span> 生成十六进制文本并调用 <span class="inline-code">RS485_Printf()</span>；复位、切换波特率等动作等待发送完成后执行。</p></div></div></div>
+        <div class="grid grid-3"><article class="info-card"><h3>实时数据</h3><p><span class="inline-code">BW_Channel_Refresh()</span> 刷新六路数据，Modbus 和自定义协议使用同一份业务数据源。</p></article><article class="info-card"><h3>掉电参数</h3><p>变比、阈值、DAC 和上报配置通过 Flash 保存，不能在每次主循环中无条件擦写。</p></article><article class="info-card"><h3>周期业务</h3><p><span class="inline-code">BW_Task()</span> 由调度器周期执行心跳、自动上报、报警记录和 pending 动作。</p></article></div>
+    </div></section>
+
+    <section id="ascii-frame" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第七步：ASCLL 的 command: 明文协议</h2><p class="section-lead">明文协议把命令写成普通字符串，适合串口助手和人工调试。它不依赖二进制帧头，而是依赖固定前缀、可打印字符、参数分隔符和换行。</p>
+        <div class="signal-strip"><div><strong>前缀</strong><span>command:</span></div><div><strong>命令名</strong><span>get_data</span></div><div><strong>分隔符</strong><span>= 或 :</span></div><div><strong>参数</strong><span>可选文本</span></div><div><strong>结束</strong><span>CRLF</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Protocol/ASCLL/Ascll.h · 明文请求结构</span><button class="copy-btn" data-target="ac-api">复制代码</button></div><pre><code id="ac-api">typedef struct
+{
+    char command[AC_COMMAND_SIZE];
+    char content[AC_CONTENT_SIZE];
+    uint16_t content_len;
+    uint8_t has_content;
+} AC_Request_t;
+
+uint8_t ac_jie_xi(void);
+void ac_Content(const char *format, ...);
+void ac_Reply(const char *content);
+void ac_reply_back(void);</code></pre></div>
+        <p class="section-lead"><span class="inline-code">ac_jie_xi()</span> 先检查 <span class="inline-code">command:</span>，去掉末尾 CRLF，再确认每个字符都在可打印 ASCII 范围内，最后把命令名和参数拆到 <span class="inline-code">AC_Request_t</span>。例如 <span class="inline-code">command:set_dac=2048</span> 会得到命令名 <span class="inline-code">set_dac</span> 和参数字符串 <span class="inline-code">2048</span>。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>优点</h3><p>人眼可读，串口助手容易发送和记录，适合调试、演示和简单上位机。</p></article><article class="info-card"><h3>边界</h3><p>字符串长度、字符集、参数范围和命令名称必须检查，不能因为“可读”就省略校验。</p></article><article class="info-card"><h3>回复</h3><p><span class="inline-code">ac_Reply()</span> 自动添加 <span class="inline-code">report:</span> 和 CRLF，统一由 <span class="inline-code">ac_reply_back()</span> 发送。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>APP/Function/APP_Ascll.c · 应用命令模型</span><button class="copy-btn" data-target="ac-command">复制代码</button></div><pre><code id="ac-command">void AC_Task(void)
+{
+    if (ac_state == AC_STATE_REQUEST)
+    {
+        if (strcmp(ac_request.command, "get_data") == 0)
+        {
+            ac_content_start();
+            ac_Content("ch0=%.2f,ch1=%.2f",
+                       bw_channel_data.channel[0],
+                       bw_channel_data.channel[1]);
+            ac_Reply(ac_content);
+        }
+        else
+        {
+            ac_Reply("error=unknown_command");
+        }
+        ac_state = AC_STATE_IDLE;
+    }
+}</code></pre></div>
+    </div></section>
+
+    <section id="common" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第八步：三类协议共享同一套应用数据</h2><p class="section-lead">协议不同，不代表设备内部要维护三份互相矛盾的数据。工程用统一的业务变量保存实时通道、变比、阈值、报警、DAC 和配置状态，再由不同协议完成不同格式的映射。</p>
+        <div class="source-map"><span>UART：接收字节</span><span>End_Task：判断协议</span><span>Modbus：寄存器映射</span><span>Send_Ask：命令字映射</span><span>ASCLL：命令字符串映射</span><span>APP_Task：统一业务状态</span><span>Flash：掉电保存</span></div>
+        <div class="code-container"><div class="code-header"><span>应用闭环 · 三种协议共享数据源</span><button class="copy-btn" data-target="protocol-flow">复制代码</button></div><pre><code id="protocol-flow">/ * 业务数据只保留一份，协议层负责不同格式的读写 * /
+BW_Channel_Refresh();
+
+/* Modbus 查询：md_exchange() 把数据映射到寄存器 */
+/* 自定义命令：bw_Content() 把数据编码到 content */
+/* 明文命令：ac_Content() 把数据格式化成字符串 */
+
+/* OLED、UART 调试口和 Flash 任务也读取同一份应用状态 */</code></pre></div>
+        <h3>为什么不能让每个协议直接操作硬件</h3>
+        <p>如果 Modbus、Send_Ask 和 ASCLL 都各自直接读取 ADC、修改 DAC、擦写 Flash，就会产生重复代码和不一致：同一个通道可能在三处使用不同的变比，同一个参数可能只有一条协议保存到了 Flash，或者某个协议执行复位时没有等待回复发送完毕。更稳妥的做法是协议层负责“翻译请求”，应用层负责“执行统一动作”，底层驱动负责“真正操作硬件”。</p>
+        <div class="callout"><strong>和前面课程的连接</strong>KEY 事件可以触发协议回复，ADC 数据可以通过三种协议输出，OLED 可以显示最近一次命令和解析结果，SPI Flash 可以保存自定义协议修改的配置；所有这些动作最终仍由 <span class="inline-code">UsrFunction()</span> 和各自任务协调。</div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">协议调试与综合验收</h2>
+        <div class="debug-list"><div class="debug-item"><strong>Modbus 无回复</strong><span>检查从机地址、功能码、CRC 字节顺序、T3.5、RS485 方向脚以及是否被自定义帧识别逻辑排除。</span></div><div class="debug-item"><strong>自定义帧错误</strong><span>检查 A5 B6/B6 A5、十六进制字符数量、设备 ID、版本、长度、CRC 高低字节和内容区边界。</span></div><div class="debug-item"><strong>明文命令无响应</strong><span>检查是否以 command: 开头、CRLF 是否正确、命令名是否匹配、参数分隔符和长度是否合法。</span></div><div class="debug-item"><strong>协议偶尔丢帧</strong><span>检查 RS485 接收区是否被重复消费、协议任务是否被 Flash 阻塞、缓冲区是否在业务处理前被覆盖。</span></div><div class="debug-item"><strong>回复后设备异常</strong><span>检查复位、波特率切换、休眠和升级动作是否延迟到应答发送完成之后。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>综合实验：同一个设备，三种协议完成同一项业务</h3><ol><li>通过 Modbus 读取一个输入寄存器中的采样值。</li><li>通过 Send_Ask 自定义命令读取同一通道，并验证 CRC 和内容长度。</li><li>通过 <span class="inline-code">command:get_data</span> 获取明文结果。</li><li>比较三种协议的帧边界、数据编码、回复格式和错误处理。</li><li>发送设置阈值或 DAC 的命令，确认 OLED、LED、Flash 和后续读取结果一致。</li><li>构造错误 CRC、错误设备 ID、未知功能码和未知字符串，记录每种输入的处理结果。</li></ol></div>
+        <div class="quiz"><h3>自测：为什么 End_Task() 不能让三个协议任务同时清零 RS485_Flag？</h3><button class="quiz-option">A. 因为同一帧只能由一个协议分支取得所有权</button><button class="quiz-option">B. 因为 RS485 只能传输一个字节</button><button class="quiz-option">C. 因为 Modbus 不需要接收缓冲区</button><div class="quiz-answer">答案：A。统一入口按顺序识别，确认协议归属后再释放接收区，才能避免重复解析、丢帧和错误回复。</div></div>
+        <div class="callout success"><strong>本课完成标准</strong>能够画出 RS485 接收区到 `End_Task()` 的数据链，区分 Modbus、Send_Ask 和 ASCLL 的帧结构与校验方式，并能说明协议解析、业务处理、RS485 回复和 Flash/ADC/OLED 应用之间的边界。</div>
+    </div></section>
+</main>
+<footer class="footer">嵌入式开发10 · RS485 协议层 · 教学示例依据 081501/APP/Protocol 与 APP/Function 整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

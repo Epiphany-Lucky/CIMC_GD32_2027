@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>第 02 课：SysTick 与系统时基</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="02">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">SysTick 与系统时基</h1>
+    <p class="subtitle">给每个任务一把统一的时间尺</p>
+    <div class="course-meta"><span class="pill">1 ms tick</span><span class="pill">SysTick IRQ</span><span class="pill">非阻塞思维</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#model">时间模型</a></li><li><a href="#code">教学代码</a></li><li><a href="#compare">延时对比</a></li><li><a href="#practice">练习</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">第 02 课 · 先建立统一时间</p>
+        <h2>SysTick 每 1 ms 敲一次钟，任务只需要判断：现在是不是轮到我了？</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/User/systick.c</span> 与 <span class="inline-code">081501/APP/User/gd32f4xx_it.c</span>。示例保留原文件名、函数名和关键变量名，只重新组织讲解，重点解释“中断维护时间、主循环使用时间”的设计边界。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：系统时基就是全系统共用的一把时间尺</h2>
+        <p class="section-lead">单片机不会天然知道“过了 10 ms”。它只能根据内核时钟不断计数。SysTick 的作用，是把高速、连续的时钟计数整理成所有任务都能理解的节拍：每发生一次 1 ms 中断，系统时间就向前走一格。按键、LED、UART 超时、OLED 刷新和 Flash 任务都可以使用同一把尺子。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：学校的统一铃声</strong><p>如果每个学生都自己估算一节课什么时候结束，课堂会互相错乱；学校设置统一铃声后，所有人都以同一个时间点开始和结束。SysTick 中断像铃声，只负责报时和更新计数；具体任务像学生，听到时间后在主循环中决定自己是否该做事。铃声本身不应该替某个学生完成整堂作业。</p></div>
+        <h3>1. 1 ms 节拍从哪里来</h3>
+        <div class="cause-chain"><div><strong>内核时钟</strong>——`SystemCoreClock` 表示 Cortex-M 内核工作的频率，例如每秒几十或上百兆个节拍。</div><div><strong>重装值</strong>——`SysTick_Config(SystemCoreClock / 1000U)` 把高速时钟分成每 1 ms 触发一次。</div><div><strong>中断入口</strong>——计数到期后进入 `SysTick_Handler()`，执行极短的时间维护代码。</div><div><strong>系统变量</strong>——`delay`、`sys_ms` 等变量被更新，普通任务通过 `get_system_ms()` 读取。</div><div><strong>周期判断</strong>——任务保存自己的上次运行时间，用当前时间减去它决定是否到期。</div></div>
+        <h3>2. 为什么中断只报时，不直接做业务</h3>
+        <p>SysTick 可能每 1 ms 进入一次。如果在中断里刷新整块 OLED、等待 UART 发送、擦除 Flash 或解析复杂协议，那么一次中断可能占用远超 1 ms 的时间，下一次节拍甚至会被延迟，系统所有任务都会受到影响。把中断缩短为“计数器加一、短延时减一、设置标志”，再让主循环中的 `UsrFunction()` 去完成业务，可以让时间来源稳定，也能让每个功能单独调试。</p>
+        <h3>3. `volatile` 为什么不能省略</h3>
+        <p><span class="inline-code">sys_ms</span> 和 <span class="inline-code">delay</span> 可能在中断上下文中被改变，同时也会在普通函数中被读取。若没有 <span class="inline-code">volatile</span>，编译器可能根据普通代码的局部观察，错误地把某个值缓存到寄存器里，导致循环一直看不到中断更新。<span class="inline-code">volatile</span> 只是告诉编译器“这个内存可能被异步修改”，它不自动解决多字节读写原子性、竞态或逻辑同步问题。</p>
+        <h3>4. 时间戳差值为什么比“当前时间大于目标时间”更可靠</h3>
+        <p>系统计数器最终会到达最大值并回到 0，这叫回绕。若直接判断 <span class="inline-code">now &gt; target</span>，回绕附近很容易出错；常用的无符号差值 <span class="inline-code">(uint32_t)(now - last_run) &gt;= interval</span> 利用了无符号整数的自然模运算，在周期远小于计数器范围时仍能正确判断“经过了多久”。这不是魔法，而是把时间问题转换成两个时间点之间的距离问题。</p>
+        <div class="term-grid"><div class="term-card"><strong>tick</strong><span>系统统一的最小时间步长，本课通常为 1 ms。</span></div><div class="term-card"><strong>ISR</strong><span>中断服务函数，应该短小、稳定、可预测。</span></div><div class="term-card"><strong>时间戳</strong><span>记录某件事发生时的系统时间，用差值判断间隔。</span></div></div>
+        <div class="misconception"><strong>常见误解：系统时基越快越好。</strong><p>节拍越快，时间分辨率越高，但中断次数、CPU 开销和共享变量访问也会增加。1 ms 是否合适，要结合按键响应、通信超时、采样频率和任务执行时间综合决定。</p></div>
+    </div></section>
+
+    <section id="model" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">为什么需要系统时基</h2><p class="section-lead">如果每个任务都自己数循环、自己估算延时，系统会很快变得不可预测。统一时基让任务有共同的时间语言。</p>
+        <div class="flow"><div class="flow-box">内核时钟</div><div class="flow-arrow">→</div><div class="flow-box">SysTick</div><div class="flow-arrow">→</div><div class="flow-box">sys_ms</div><div class="flow-arrow">→</div><div class="flow-box">任务周期判断</div></div>
+        <div class="grid grid-3" style="margin-top:24px"><article class="info-card"><h3>时钟源</h3><p>系统时钟提供计数速度。<span class="inline-code">SystemCoreClock</span> 表示当前内核时钟频率。</p></article><article class="info-card"><h3>节拍中断</h3><p>SysTick 被配置为每 1 ms 触发一次，让系统获得稳定的节拍。</p></article><article class="info-card"><h3>时间变量</h3><p>中断只更新计数器，任务在主循环中读取它并决定是否执行。</p></article></div>
+        <div class="callout"><strong>先记住一句话</strong>中断负责“报时”，任务负责“做事”。不要把复杂业务直接塞进 SysTick_Handler()。</div>
+    </div></section>
+
+    <section id="code" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">教学重写：APP/User/systick.c</h2><p class="section-lead">这段代码保留原工程的文件名、函数名和关键变量名，只重新排版并补充注释，方便课堂逐行阅读。</p>
+        <div class="code-container"><div class="code-header"><span>APP/User/systick.c</span><button class="copy-btn" data-target="timebase-code">复制代码</button></div><pre><code id="timebase-code">volatile static uint32_t delay = 0U;
+volatile static uint32_t sys_ms = 0U;
+
+void systick_config(void)
+{
+    const uint32_t tick_hz = 1000U;  /* 每秒 1000 次，即每 1 ms 一次 */
+
+    if (SysTick_Config(SystemCoreClock / tick_hz))
+    {
+        while (1) { }                 /* 配置失败时停在错误处理 */
+    }
+    NVIC_SetPriority(SysTick_IRQn, 0x00U);
+}
+
+void SysTick_Handler(void)
+{
+    delay_decrement();
+}
+
+void delay_decrement(void)
+{
+    sys_ms++;
+    if (delay != 0U)
+    {
+        delay--;
+    }
+}
+
+uint32_t get_system_ms(void)
+{
+    return sys_ms;
+}</code></pre></div>
+        <div class="grid grid-2"><article class="info-card"><h3>为什么加 volatile</h3><p><span class="inline-code">sys_ms</span> 和 <span class="inline-code">delay</span> 会在中断中改变，也会在普通代码中被读取。<span class="inline-code">volatile</span> 告诉编译器：每次使用都要从实际存储位置读取，不能擅自假设它不会变化。</p></article><article class="info-card"><h3>为什么中断很短</h3><p>中断可能打断主循环或其他代码。计数器自增很快，复杂刷新、文件写入和协议解析则应该放在任务里。</p></article></div>
+        <div class="callout warning"><strong>教学代码边界</strong>本段保留了参考工程中的 <span class="inline-code">systick_config()</span>、<span class="inline-code">delay_decrement()</span> 和 <span class="inline-code">get_system_ms()</span> 定义名称，但仍然是为了讲解而重新排版的片段；真实工程还要结合头文件和启动文件确认中断链路。</div>
+    </div></section>
+
+    <section id="compare" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">阻塞等待和时间戳判断</h2><p class="section-lead">两种写法都可能“看起来能用”，但它们对主循环的影响完全不同。</p>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="bad-delay">阻塞等待</button><button class="tab-btn" data-tab="good-delay">时间戳判断</button><button class="tab-btn" data-tab="why">为什么重要</button></div>
+            <div id="bad-delay" class="tab-content active"><div class="code-container"><div class="code-header"><span>教学示例：会占住当前执行流</span></div><pre><code>void show_once(void)
+{
+    output_start_message();
+    delay_1ms(1000U);
+    output_end_message();
+}</code></pre></div><p>在等待期间，当前任务不会主动返回。若它位于关键主循环中，按键、通信或其他任务可能变晚。</p></div>
+            <div id="good-delay" class="tab-content"><div class="code-container"><div class="code-header"><span>教学示例：到时间才推进一步</span></div><pre><code>static uint32_t last_run = 0U;
+
+void report_periodically(void)
+{
+    const uint32_t interval_ms = 1000U;
+    const uint32_t now_ms = get_system_ms();
+
+    if ((uint32_t)(now_ms - last_run) &gt;= interval_ms)
+    {
+        last_run = now_ms;
+        send_report_once();
+    }
+}</code></pre></div><p>没到时间就快速返回，到时间只执行一次。无符号差值写法也更容易应对系统计时器回绕。</p></div>
+            <div id="why" class="tab-content"><div class="grid grid-2"><article class="info-card"><h3>阻塞的代价</h3><p>一个任务等待时，其他非抢占式任务通常只能排队。等待越长，系统响应越差。</p></article><article class="info-card"><h3>时间戳的代价</h3><p>需要保存状态，例如上次运行时间；但换来的是主循环持续流动和更好的可组合性。</p></article></div></div>
+        </div>
+    </div></section>
+
+    <section id="practice" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">练习与验收</h2>
+        <div class="grid grid-3"><article class="info-card"><h3>练习 1：读频率</h3><p>如果内核时钟是 120 MHz，为什么除以 1000 可以得到 1 ms 的节拍配置值？请用“每秒多少次”解释。</p></article><article class="info-card"><h3>练习 2：改写等待</h3><p>把“启动后等待 2 秒再发送”的阻塞代码改写成状态变量加时间戳的形式。</p></article><article class="info-card"><h3>练习 3：解释回绕</h3><p>思考计时变量到达最大值后回到 0，为什么使用无符号差值仍然可以判断短周期？</p></article></div>
+        <div class="quiz"><h3>自测：SysTick_Handler() 最适合做什么？</h3><button class="quiz-option">A. 刷新整块 OLED 并写入文件</button><button class="quiz-option">B. 维护系统时间和短延时计数</button><button class="quiz-option">C. 等待串口发送完成</button><div class="quiz-answer">答案：B。中断应保持短小、稳定、可预测；复杂工作交给主循环中的任务或状态机。</div></div>
+        <div class="callout success"><strong>本课验收标准</strong>学员能够画出“内核时钟 → SysTick → sys_ms → 周期任务”的链路，并能把一段明显阻塞的等待改成时间戳判断。</div>
+    </div></section>
+</main>
+<footer class="footer">第 02 课 · 教学示例依据 081501 的系统时基设计整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

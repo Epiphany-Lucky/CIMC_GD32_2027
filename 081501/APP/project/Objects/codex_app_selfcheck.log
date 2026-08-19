@@ -1,0 +1,8 @@
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Program\keil\keil\ARM\ARMCC\Bin'
+Build target 'CIMC_GD32_LED_driver'
+compiling APP_Task.c...
+linking...
+Program Size: Code=24118 RO-data=24958 RW-data=45612 ZI-data=10420  
+After Build - User command #1: D:\Program\keil\keil\ARM\ARMCC\bin\fromelf.exe --bin --output .\Objects\app.bin .\Objects\CIMC_GD32_LED_driver.axf
+".\Objects\CIMC_GD32_LED_driver.axf" - 0 Error(s), 0 Warning(s).
+Build Time Elapsed:  00:00:02

@@ -1,0 +1,25 @@
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Program\keil\keil\ARM\ARMCC\Bin'
+Build target 'CIMC_GD32_LED_driver'
+compiling APP_Task.c...
+..\Function\APP_Task.c(263): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+          put_float(data, (float)adc_value * 3.3 / 4095.0 * k0);
+..\Function\APP_Task.c(274): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+          put_float(data, (float)adc_pc1_value * 3.3 / 4095.0 * k1);
+..\Function\APP_Task.c(609): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      put_float(&data[4], (float)adc_value * 3.3 / 4095.0 * k0);
+..\Function\APP_Task.c(610): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      put_float(&data[8], (float)adc_pc1_value * 3.3 / 4095.0 * k1);
+..\Function\APP_Task.c(728): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      alarm_high0 = ((float)adc_value * 3.3 / 4095.0 * k0 > limit0) ? 1 : 0;
+..\Function\APP_Task.c(729): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      alarm_high1 = ((float)adc_pc1_value * 3.3 / 4095.0 * k1 > limit1) ? 1 : 0;
+..\Function\APP_Task.c(954): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      v0 = (float)adc_value * 3.3 / 4095.0 * k0;
+..\Function\APP_Task.c(955): warning:  #1035-D: single-precision operand implicitly converted to double-precision
+      v1 = (float)adc_pc1_value * 3.3 / 4095.0 * k1;
+..\Function\APP_Task.c: 8 warnings, 0 errors
+linking...
+Program Size: Code=27410 RO-data=33110 RW-data=57068 ZI-data=9188  
+After Build - User command #1: D:\Program\keil\keil\ARM\ARMCC\bin\fromelf.exe --bin --output .\Objects\app.bin .\Objects\CIMC_GD32_LED_driver.axf
+".\Objects\CIMC_GD32_LED_driver.axf" - 0 Error(s), 8 Warning(s).
+Build Time Elapsed:  00:00:01

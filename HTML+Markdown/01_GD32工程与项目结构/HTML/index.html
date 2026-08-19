@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>第 01 课：GD32 工程与项目结构</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="01">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">GD32 工程与项目结构</h1>
+    <p class="subtitle">先把工程地图看懂，再进入驱动和功能</p>
+    <div class="course-meta"><span class="pill">GD32F470VE</span><span class="pill">Cortex-M4</span><span class="pill">分层阅读</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#map">工程地图</a></li><li><a href="#entry">运行入口</a></li><li><a href="#layer">分层解释</a></li><li><a href="#practice">练习</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">第 01 课 · 先定位，再阅读</p>
+        <h2>不要一上来就钻进某个寄存器。先确认：芯片是谁，程序从哪里开始，初始化如何串起来。</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/project/CIMC_GD32_LED_driver.uvprojx</span> 和 <span class="inline-code">081501/APP/User/main.c</span>。下面的代码是重新编写的教学模型，用来解释真实工程的结构，不是原文件的复制品。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：工程不是一堆文件，而是一条生产线</h2>
+        <p class="section-lead">刚接触嵌入式工程时，最容易被几十个文件吓住。可以先把工程想象成一座工厂：项目配置决定工厂生产哪种产品、使用什么工具和原料；启动文件负责开机；驱动层连接具体机器；功能层把机器组合成工序；应用层决定最终要生产什么结果。读工程的第一目标不是马上看懂每一行，而是先知道每个文件在生产线上承担什么责任。</p>
+        <div class="analogy-card"><strong>从“写代码”到“芯片运行”中间隔着三道工序</strong><p>你写下的 `.c` 文件只是原材料。编译器把每个源文件翻译成目标文件，链接器再把多个目标文件、启动代码和库拼成一个完整镜像，烧录工具最后把镜像放进 GD32 的 Flash。只要其中一个环节的芯片型号、头文件、启动文件、链接地址或文件归属不匹配，程序就可能无法编译、无法启动，或者启动后行为异常。</p></div>
+        <h3>1. 工程文件为什么要分层</h3>
+        <div class="cause-chain"><div><strong>project</strong>——告诉编译器目标芯片、源文件列表、头文件路径、宏定义和内存布局。</div><div><strong>CMSIS / Library</strong>——提供 Cortex-M 内核支持、启动定义和 GD32 标准外设库函数。</div><div><strong>User</strong>——放置启动后的入口、系统时基、中断入口和主循环骨架。</div><div><strong>Driver</strong>——知道如何配置 GPIO、USART、ADC、SPI、OLED 等硬件，但不决定业务文案。</div><div><strong>Function / Protocol</strong>——把多个驱动组合为采样、按键、RS485、记录或协议处理等业务。</div></div>
+        <h3>2. 从复位到 `main()`，程序经历了什么</h3>
+        <p>上电或复位后，CPU 不会直接跳到你以为的第一行应用代码。启动文件先设置栈、向量表和数据段，运行库完成必要的 C 环境准备，随后才调用 `main()`。进入 `main()` 后，工程通常先调用 `System_Init()`，依次开启时钟、配置 SysTick、初始化 LED、KEY、OLED、USART、ADC/DAC、Flash 等外设，最后进入不会自然退出的无限循环。理解这个顺序很重要：如果外设初始化没有发生，后面的 `led_disp()`、`oled_printf()` 或 `UsrFunction()` 就算语法正确，也可能没有可用的硬件基础。</p>
+        <h3>3. 编译错误和运行错误要沿不同路径排查</h3>
+        <div class="term-grid"><div class="term-card"><strong>编译阶段</strong><span>重点查头文件、声明、类型、宏、源文件是否加入工程。</span></div><div class="term-card"><strong>链接阶段</strong><span>重点查函数是否只有声明没有实现，或同名符号重复定义。</span></div><div class="term-card"><strong>运行阶段</strong><span>重点查时钟、引脚、初始化顺序、任务调用和实际硬件接线。</span></div></div>
+        <div class="misconception"><strong>常见误解：能编译通过就说明工程已经正确。</strong><p>编译器只能证明文本符合语法并且符号能够连接，不能证明 LED 接在正确引脚、UART 波特率匹配、ADC 参考电压正确或任务没有阻塞。嵌入式调试必须把编译结果、代码调用链和外部测量现象放在一起判断。</p></div>
+    </div></section>
+
+    <section id="map" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一张地图：一个工程由哪些层组成</h2><p class="section-lead">读工程时，可以把文件夹想象成一座工厂：配置层决定生产线，驱动层连接机器，功能层组织业务，应用层决定系统做什么。</p>
+        <div class="grid grid-2">
+            <pre class="tree">081501/
+├─ APP/
+│  ├─ project/       ← 芯片、编译、内存和文件归属
+│  ├─ User/          ← 程序入口、时基和中断入口
+│  ├─ Driver/        ← GPIO、USART、ADC、SPI、OLED...
+│  ├─ Function/      ← 任务、业务流程和数据处理
+│  ├─ Protocol/      ← Modbus、自定义帧、CRC
+│  ├─ HeaderFiles/   ← 公共类型和接口声明
+│  ├─ CMSIS/         ← Cortex-M 内核支持
+│  └─ Library/       ← GD32 标准外设库
+└─ Bootloader/       ← 升级、校验、回滚和 App 跳转</pre>
+            <div>
+                <div class="info-card"><h3>工程配置层</h3><p>决定目标芯片、启动文件、头文件路径、宏定义以及 Flash/RAM 的使用范围。配置不对，代码即使写对也可能无法编译或启动。</p></div>
+                <div class="info-card" style="margin-top:12px"><h3>驱动层</h3><p>把 GPIO、DMA、定时器和片上外设包装成更容易调用的函数，让上层不必重复操作寄存器细节。</p></div>
+                <div class="info-card" style="margin-top:12px"><h3>功能层</h3><p>把多个驱动组合成“按键事件”“采样任务”“RS485 通信”或“数据记录”等完整动作。</p></div>
+            </div>
+        </div>
+        <div class="callout"><strong>读代码的顺序</strong>先问“谁在调用”，再问“调用了什么”，最后问“这个接口依赖什么硬件”。不要从一个陌生的底层函数直接跳到结论。</div>
+    </div></section>
+
+    <section id="entry" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二张地图：程序从哪里开始</h2><p class="section-lead">教学模型只保留启动和主循环的骨架，把真实项目中分散在多个文件里的职责集中展示出来。</p>
+        <div class="code-container"><div class="code-header"><span>教学重写：APP/User/main.c</span><button class="copy-btn" data-target="main-model">复制代码</button></div><pre><code id="main-model">int main(void)
+{
+    System_Init();            /* 使用工程原有的系统初始化入口 */
+
+    OLED_Clear();
+    oled_printf(0, 0, "%s", TEAM_ID);
+    oled_printf(0, 1, "%s", "IDLE");
+
+    for (;;)                  /* 嵌入式程序通常不会自然退出 */
+    {
+        led_disp(ucLed);
+        UsrFunction();
+        /* Key_Value 等事件由对应任务产生，这里只负责持续运行 */
+    }
+}</code></pre></div>
+        <div class="callout warning"><strong>这是教学重写代码</strong>函数名保留了参考工程中的 <span class="inline-code">System_Init()</span>、<span class="inline-code">UsrFunction()</span>、<span class="inline-code">led_disp()</span> 等定义；代码只抽取启动链和主循环骨架，真实工程中的初始化细节仍然要回到原文件查看。</div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="entry-a">System_Init()</button><button class="tab-btn" data-tab="entry-b">UsrFunction()</button><button class="tab-btn" data-tab="entry-c">main()</button></div>
+            <div id="entry-a" class="tab-content active"><p><span class="inline-code">System_Init()</span> 是系统准备阶段的入口。沿着 <span class="inline-code">081501/APP/Function/Function.c</span> 可以看到它会组织系统时基、LED、按键、OLED、串口、ADC/DAC、RTC 和存储等初始化。</p></div>
+            <div id="entry-b" class="tab-content"><p><span class="inline-code">UsrFunction()</span> 是用户任务调度入口。它不等于某一个具体业务，而是负责让任务表中的功能按周期获得执行机会。</p></div>
+            <div id="entry-c" class="tab-content"><p><span class="inline-code">main()</span> 的关键不是把所有业务都写进去，而是完成初始化，然后保持主循环持续运行。</p></div>
+        </div>
+    </div></section>
+
+    <section id="layer" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三张地图：如何从现象定位到文件</h2><p class="section-lead">用“功能 → 驱动 → 配置”的顺序，可以避免在整个工程里盲目搜索。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>现象：LED 不亮</h3><p>先查功能层有没有请求点亮，再查 LED 驱动的引脚初始化，最后确认源文件是否加入工程、GPIO 时钟是否启用。</p></article><article class="info-card"><h3>现象：按键乱跳</h3><p>先看按键事件是否重复产生，再看扫描周期和消抖策略，最后检查输入模式、上下拉和中断配置。</p></article><article class="info-card"><h3>现象：任务变慢</h3><p>先确认周期比较是否正确，再找任务内部是否有长循环、文件等待或阻塞式发送，最后检查系统时基是否正常。</p></article></div>
+        <div class="table-wrap"><table><thead><tr><th>问题类型</th><th>先看哪里</th><th>再看哪里</th><th>最后确认</th></tr></thead><tbody><tr><td>功能没有触发</td><td>Function</td><td>调度器 / 事件标志</td><td>驱动初始化</td></tr><tr><td>硬件无响应</td><td>Driver</td><td>引脚与外设配置</td><td>工程芯片和时钟</td></tr><tr><td>周期不准确</td><td>系统时基</td><td>任务周期字段</td><td>任务是否阻塞</td></tr></tbody></table></div>
+    </div></section>
+
+    <section id="practice" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">练习：用三句话介绍这个工程</h2>
+        <div class="timeline"><div class="timeline-item"><h3>第一句：平台</h3><p>这是 GD32F470VE、Cortex-M4、Keil MDK 的工程，使用 GD32F4xx 标准外设库。</p></div><div class="timeline-item"><h3>第二句：入口</h3><p>程序完成平台准备后进入无限主循环，通过周期调度和事件处理持续运行。</p></div><div class="timeline-item"><h3>第三句：分工</h3><p>驱动层提供硬件能力，功能层组织业务，协议层规定数据格式，Bootloader 负责升级和跳转。</p></div></div>
+        <div class="accordion"><div class="accordion-item"><div class="accordion-title">为什么要把 Driver 和 Function 分开？</div><div class="accordion-body">这样可以把“怎么操作硬件”和“为什么要操作硬件”分开。以后更换业务流程时，不必重写寄存器细节；同一个串口驱动也可以服务普通串口和 RS485 功能。</div></div><div class="accordion-item"><div class="accordion-title">为什么示例代码不能直接复制回工程？</div><div class="accordion-body">因为示例省略了真实工程中的头文件、初始化依赖、宏定义和硬件约束。它的职责是解释模型；真正移植时需要重新确认接口、资源和调用时机。</div></div></div>
+        <div class="quiz"><h3>自测：如果要修改 LED 的引脚，最先查看哪一层？</h3><button class="quiz-option">A. Protocol</button><button class="quiz-option">B. Driver/LED</button><button class="quiz-option">C. Bootloader/Function</button><div class="quiz-answer">答案：B。具体引脚初始化和输出动作属于 LED 驱动层，但最终还要确认工程是否编译了该文件、芯片配置是否匹配。</div></div>
+    </div></section>
+</main>
+<footer class="footer">第 01 课 · 教学示例依据 081501 工程整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

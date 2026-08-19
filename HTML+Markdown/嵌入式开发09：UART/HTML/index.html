@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发09：UART</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="09">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">UART：从一个字节到一条可靠数据链</h1>
+    <p class="subtitle">帧格式、寄存器标志、DMA、空闲中断、RS485 方向与缓冲区</p>
+    <div class="course-meta"><span class="pill">USART0 PA9 / PA10</span><span class="pill">USART1 RS485</span><span class="pill">DMA1 / DMA0</span><span class="pill">T3.5</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#frame">串行帧</a></li><li><a href="#hardware">硬件与寄存器</a></li><li><a href="#receive">接收路径</a></li><li><a href="#dma">DMA+空闲</a></li><li><a href="#rs485">RS485</a></li><li><a href="#app">应用层</a></li><li><a href="#protocol">协议入口</a></li><li><a href="#buffer">缓冲与协议</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">主线第 03 课 · 从字节流进入协议</p>
+        <h2>UART 硬件只知道一串 0 和 1，完整消息、帧边界和命令含义都要由软件建立。</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/Driver/USART/USART.c</span>、<span class="inline-code">USART.h</span> 和 <span class="inline-code">APP_Usart.c</span>。保留 <span class="inline-code">USART0_Init()</span>、<span class="inline-code">USART0_IRQHandler()</span>、<span class="inline-code">USART0_ReadFrame()</span>、<span class="inline-code">RS485_Task()</span>、<span class="inline-code">RS485_SendBytes()</span> 和 <span class="inline-code">RS485_Printf()</span>，从物理帧一路讲到任务层。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：UART 是一条按时间排队的字节通道</h2>
+        <p class="section-lead">UART 最适合用“传送带”来理解：发送端把一个字节拆成一小段一小段的时间电平，接收端按照双方约定的速度重新拼回字节。它本身不会理解“温度”“命令”或“保存成功”，只负责把 0 和 1 送到另一端；消息边界、字段含义和错误处理都需要软件建立。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：没有统一钟表的两个人传纸条</strong><p>两个人没有共享时钟，只能事先约好“每格时间多长”。发送者先举手表示一条纸条开始，再按固定节拍展示 8 个二进制位，最后举手表示结束。接收者从开始动作重新对齐节拍，再在每个数据格的中间读取。波特率不一致，就像一个人按快节拍递纸条、另一个人按慢节拍取纸条，结果必然错位。</p></div>
+        <h3>1. 字节、帧、消息和协议不是同一个层次</h3>
+        <div class="term-grid"><div class="term-card"><strong>字节</strong><span>UART 硬件一次常见处理 8 个数据位，例如字符 A 的编码。</span></div><div class="term-card"><strong>帧</strong><span>起始位、数据位、可选校验位和停止位组成一次物理传输单元。</span></div><div class="term-card"><strong>消息</strong><span>应用认为完整的一段内容，可能由多个字节组成，需要长度、结束符或超时来划界。</span></div></div>
+        <h3>2. 一帧 8N1 的每一位到底在做什么</h3>
+        <p>线路空闲时通常保持高电平。发送一帧时，发送端先拉低一个起始位，让接收端知道“请重新对齐”；随后发送 8 个数据位，常见顺序是低位在前；如果启用校验，还会追加校验位；最后恢复高电平发送停止位。接收器不是凭感觉读线，而是依据波特率计时，在数据位的合适位置采样。比如 115200 baud 下，一个 bit 的理想时间约为 8.68 微秒，8N1 发送一个字节要占 10 bit，约 86.8 微秒。因此“串口打印慢”不一定是函数错误，也可能只是线路的物理吞吐量有限。</p>
+        <h3>3. 从 printf 到电线，究竟经过了几层</h3>
+        <div class="cause-chain"><div><strong>格式化层</strong>——<span class="inline-code">my_printf(USART0, "ADC=%u\\r\\n", value)</span> 先把数字变成字符序列，放入临时缓冲区。</div><div><strong>发送层</strong>——逐字节等待 <span class="inline-code">USART_FLAG_TBE</span>，把字符写入 USART 数据寄存器。</div><div><strong>串行器</strong>——USART 外设自动补起始位、停止位并按波特率移出每一位。</div><div><strong>接收层</strong>——对方 USART 还原出字节，CPU/中断/DMA 把字节放入 RAM。</div><div><strong>应用层</strong>——任务根据帧头、长度、命令和 CRC 判断这批字节是否是一条完整消息。</div></div>
+        <h3>4. 为什么工程需要两个格式化函数</h3>
+        <p><span class="inline-code">my_printf()</span> 面向指定 USART 外设，适合调试口或普通串口输出；它在格式化后直接逐字节发送。<span class="inline-code">RS485_Printf()</span> 则先格式化，再交给 <span class="inline-code">RS485_SendBytes()</span>，后者还要负责把方向脚切到发送、等待最后一位真正离开移位寄存器、再切回接收。也就是说，二者都能“打印字符串”，但 RS485 多了一层半双工总线的方向管理。课程和工程中的定义名是大小写敏感的 <span class="inline-code">RS485_Printf</span>，不能随意改成不存在的 <span class="inline-code">rs485_printf</span>。</p>
+        <div class="misconception"><strong>常见误解：TBE 变为 1 就代表整条消息发完了。</strong><p><span class="inline-code">TBE</span> 通常表示发送数据寄存器可以接收下一个字节，但最后一个字节可能仍在移位寄存器中发送。普通 UART 连续打印影响不大；RS485 若过早释放发送方向，会截断尾部，必须结合发送完成标志或驱动封装保证最后一位已经出去。</p></div>
+    </div></section>
+
+    <section id="frame" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一步：串口线上传输的不是“字符”，而是帧</h2><p class="section-lead">UART 是异步串行通信，双方不共享时钟，只能按照约定的波特率和帧格式在时间轴上采样。</p>
+        <div class="signal-strip"><div><strong>空闲</strong><span>线路为高</span></div><div><strong>Start</strong><span>1 bit 低</span></div><div><strong>Data</strong><span>LSB first</span></div><div><strong>Parity</strong><span>可选</span></div><div><strong>Stop</strong><span>1/2 bit 高</span></div></div>
+        <div class="grid grid-4"><article class="info-card"><div class="icon">TX</div><h3>发送端</h3><p>TX 输出串行电平。连接外部设备时必须接对方 RX，不能 TX 对 TX。</p></article><article class="info-card"><div class="icon">RX</div><h3>接收端</h3><p>RX 根据起始位确认一帧开始，再按波特率在数据位中心采样。</p></article><article class="info-card"><div class="icon">8N1</div><h3>常见格式</h3><p>8 位数据、无校验、1 位停止位。两端任一参数不一致都会产生乱码或帧错误。</p></article><article class="info-card"><div class="icon">⏱</div><h3>波特率</h3><p>115200 表示每秒约 115200 个符号单位，实际帧吞吐量还要扣除起始和停止位。</p></article></div>
+        <div class="formula">一帧 8N1 通常需要 1 起始位 + 8 数据位 + 1 停止位 = 10 bit；115200 baud 下每字节约 86.8 μs</div>
+        <div class="callout"><strong>UART 与协议的边界</strong>UART 解决“怎样把字节送过去”，协议解决“这几个字节代表什么”。帧头、长度、命令、数据和 CRC 都属于协议层，不能把收到一个字节误认为收到一条消息。</div>
+    </div></section>
+
+    <section id="hardware" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二步：从 GD32 外设到引脚</h2><p class="section-lead">参考工程把普通串口和 RS485 放在不同通道：USART0 使用 PA9/PA10，USART1 通过 PA1 方向脚和 PA2/PA3 连接 RS485 收发器。</p>
+        <div class="register-grid"><div class="register-cell"><strong>USART0</strong><span>PA9 TX、PA10 RX；DMA1 CH5 接收。</span></div><div class="register-cell"><strong>USART1</strong><span>PA2 TX、PA3 RX；作为 RS485 通信通道。</span></div><div class="register-cell"><strong>RS485_DIR_PIN</strong><span>GPIOA PIN1，控制收发器方向。</span></div><div class="register-cell"><strong>TIMER6</strong><span>用于 RS485 帧间 T3.5 时间判断。</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Driver/USART/USART.h · 原接口整理</span><button class="copy-btn" data-target="uart-api">复制代码</button></div><pre><code id="uart-api">void USART0_Init(uint32_t baudrate);
+int  my_printf(uint32_t usart_periph, const char *format, ...);
+
+extern uint8_t       frame_buf[];
+extern __IO uint16_t rx_len;
+extern __IO uint8_t  rx_flag;
+
+#define RS485_DIR_PORT GPIOA
+#define RS485_DIR_PIN  GPIO_PIN_1
+extern uint8_t  RS485_Buffer[];
+extern uint16_t RS485_Len;
+extern uint8_t  RS485_Flag;
+
+void USART1_Init(uint32_t baudrate, uint8_t data_bits,
+                 uint8_t stop_bits, uint8_t parity);
+void RS485_SendBytes(const uint8_t *data, uint16_t length);
+int  RS485_Printf(const char *format, ...);
+uint16_t USART0_ReadFrame(uint8_t *out_buf, uint16_t max_len);</code></pre></div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="clock">时钟与复用</button><button class="tab-btn" data-tab="flags">状态标志</button><button class="tab-btn" data-tab="error">错误边界</button></div><div id="clock" class="tab-content active"><p>初始化不仅要设置波特率，还要开启 GPIO/USART/DMA 时钟、设置复用功能、配置数据格式和 NVIC 中断。任何一层缺失，都会表现为“串口没反应”。</p></div><div id="flags" class="tab-content"><p>接收数据寄存器非空、发送数据寄存器空、发送完成、线路空闲等状态都可能影响驱动分支。空闲中断不是收到“换行符”，而是线路在一个字符时间内没有新数据。</p></div><div id="error" class="tab-content"><p>还需要处理帧错误、噪声、溢出和奇偶校验错误。错误标志不清除时，可能导致中断反复进入或接收状态失步。</p></div></div>
+    </div></section>
+
+    <section id="receive" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三步：三种接收方式的成本不同</h2><p class="section-lead">先用轮询理解硬件，再用中断减少等待，最后用 DMA 搬运连续数据。方式越高级，状态管理和边界处理也越复杂。</p>
+        <div class="table-wrap"><table><thead><tr><th>方式</th><th>CPU 行为</th><th>帧边界</th><th>适合场景</th><th>主要风险</th></tr></thead><tbody><tr><td>轮询</td><td>不断查询状态寄存器</td><td>软件自行约定</td><td>启动测试、低速简单命令</td><td>阻塞其他任务</td></tr><tr><td>逐字节中断</td><td>每收到 1 字节进入 ISR</td><td>计数/特殊字符/超时</td><td>中小数据量、即时处理</td><td>高波特率下中断频繁</td></tr><tr><td>DMA + 空闲中断</td><td>DMA 搬运，空闲时通知</td><td>本次 DMA 长度</td><td>连续帧、大吞吐接收</td><td>缓冲区复用、并发和帧覆盖</td></tr></tbody></table></div>
+        <div class="code-container"><div class="code-header"><span>教学模型 · 轮询接收一个字节</span><button class="copy-btn" data-target="uart-poll">复制代码</button></div><pre><code id="uart-poll">uint8_t USART0_ReadByte_Blocking(void)
+{
+    while (usart_flag_get(USART0, USART_FLAG_RBNE) == RESET)
+    {
+        /* CPU 停在这里，其他任务没有运行机会 */
+    }
+    return usart_data_receive(USART0);
+}</code></pre></div>
+        <div class="callout warning"><strong>轮询不是错误，而是有边界</strong>初始化验证阶段可以用轮询确认引脚和波特率；正式任务如果还要扫描按键、刷新 OLED 或采集 ADC，就需要避免把 CPU 永久停在接收循环中。</div>
+    </div></section>
+
+    <section id="dma" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四步：DMA + 空闲中断如何形成一帧</h2><p class="section-lead">DMA 负责“搬数据”，空闲中断负责“告诉软件暂时没有新字节”。两者配合可以把接收工作从逐字节 ISR 变成批量处理。</p>
+        <div class="flow"><div class="flow-box">USART0 RX</div><div class="flow-arrow">→</div><div class="flow-box">DMA1 CH5</div><div class="flow-arrow">→</div><div class="flow-box">dma_buf</div><div class="flow-arrow">→</div><div class="flow-box">IDLE IRQ</div><div class="flow-arrow">→</div><div class="flow-box">frame_buf / rx_flag</div></div>
+        <div class="code-container"><div class="code-header"><span>USART.c · 初始化与中断教学重写</span><button class="copy-btn" data-target="uart-irq">复制代码</button></div><pre><code id="uart-irq">void USART0_Init(uint32_t baudrate)
+{
+    /* 配置 PA9 / PA10 的复用功能和 USART0 时钟 */
+    /* 设置 baudrate、8 位数据、无校验、1 位停止位 */
+    /* DMA1 CH5 把 USART0 的接收数据写入 dma_buf */
+    /* 开启 USART0 空闲中断，并允许 NVIC 响应 */
+}
+
+void USART0_IRQHandler(void)
+{
+    if (usart_interrupt_flag_get(USART0, USART_INT_FLAG_IDLE) != RESET)
+    {
+        /* 先按芯片要求读取状态/数据，清除 IDLE 标志 */
+        /* 根据 DMA 剩余计数计算本次收到的长度 */
+        /* 将数据转入 frame_buf，设置 rx_len 和 rx_flag */
+    }
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP_Usart.c · 应用层取帧</span><button class="copy-btn" data-target="uart-read">复制代码</button></div><pre><code id="uart-read">uint16_t USART0_ReadFrame(uint8_t *out_buf, uint16_t max_len)
+{
+    uint16_t length = 0U;
+
+    if ((out_buf == 0) || (rx_flag == 0U))
+    {
+        return 0U;
+    }
+
+    length = (rx_len &lt; max_len) ? rx_len : max_len;
+    memcpy(out_buf, frame_buf, length);
+    rx_flag = 0U;        /* 允许下一帧进入 */
+    rx_len = 0U;
+    return length;
+}</code></pre></div>
+        <div class="callout"><strong>关键并发边界</strong>中断修改 <span class="inline-code">rx_len/rx_flag/frame_buf</span>，主循环读取它们。若主循环处理一帧的时间超过下一帧到达时间，单个 frame_buf 会被覆盖，因此需要双缓冲、队列或环形缓冲区。</div>
+    </div></section>
+
+    <section id="rs485" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五步：RS485 还多了一个方向状态</h2><p class="section-lead">RS485 收发器通常不能同时发送和接收，MCU 必须控制方向脚：发送前进入发送态，最后一个停止位真正发完后再切回接收态。</p>
+        <div class="signal-strip"><div><strong>接收态</strong><span>DIR = RX</span></div><div><strong>切换</strong><span>拉高/低方向</span></div><div><strong>发送</strong><span>USART1 TX</span></div><div><strong>发送完成</strong><span>TC 而非 TXE</span></div><div><strong>恢复</strong><span>DIR = RX</span></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/Driver/USART/USART.c · RS485 发送时序</span><button class="copy-btn" data-target="rs485-send">复制代码</button></div><pre><code id="rs485-send">void RS485_SendBytes(const uint8_t *data, uint16_t length)
+{
+    if ((data == 0) || (length == 0U))
+    {
+        return;
+    }
+
+    gpio_bit_set(RS485_DIR_PORT, RS485_DIR_PIN); /* 发送态 */
+    for (uint16_t i = 0U; i &lt; length; i++)
+    {
+        usart_data_transmit(USART1, data[i]);
+        while (usart_flag_get(USART1, USART_FLAG_TBE) == RESET) {}
+    }
+
+    while (usart_flag_get(USART1, USART_FLAG_TC) == RESET) {}
+    gpio_bit_reset(RS485_DIR_PORT, RS485_DIR_PIN); /* 回到接收态 */
+}</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>TXE / TBE</h3><p>发送数据寄存器空，代表可以继续写入下一个字节，但最后一个字节可能仍在移位输出。</p></article><article class="info-card"><h3>TC</h3><p>发送完成，连最后一个停止位也已经结束。方向切换必须等待它。</p></article><article class="info-card"><h3>T3.5</h3><p>Modbus RTU 等协议用字符时间定义帧间隔，工程用 TIMER6 辅助判断接收帧结束。</p></article></div>
+        <div class="callout warning"><strong>切回接收过早会丢最后一个字节</strong>如果只等待发送数据寄存器空就拉低方向脚，收发器可能在最后一个字节还没有从 TX 线上发完时切换，导致总线尾部被截断。</div>
+    </div></section>
+
+    <section id="app" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：格式化打印函数真正服务谁</h2><p class="section-lead"><span class="inline-code">my_printf()</span> 和 <span class="inline-code">RS485_Printf()</span> 不是“底层演示函数”，而是应用层输出状态、错误、测量值和协议回复的入口。工程中的大小写定义是 <span class="inline-code">RS485_Printf()</span>，不能写成不存在的 <span class="inline-code">rs485_printf()</span>。</p>
+        <div class="code-container"><div class="code-header"><span>APP/Driver/USART/USART.c · my_printf 实现链</span><button class="copy-btn" data-target="my-printf">复制代码</button></div><pre><code id="my-printf">int my_printf(uint32_t usart_periph, const char *format, ...)
+{
+    char buffer[256];
+    va_list arg;
+    int len;
+
+    va_start(arg, format);
+    len = vsnprintf(buffer, sizeof(buffer), format, arg);
+    va_end(arg);
+
+    for (uint16_t i = 0U; i &lt; (uint16_t)len; i++)
+    {
+        usart_data_transmit(usart_periph, (uint8_t)buffer[i]);
+        while (RESET == usart_flag_get(usart_periph, USART_FLAG_TBE))
+        {
+            /* 等待发送数据寄存器可继续装入 */
+        }
+    }
+    return len;
+}</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP/Driver/USART/USART.c · RS485_Printf 实现链</span><button class="copy-btn" data-target="rs485-printf">复制代码</button></div><pre><code id="rs485-printf">int RS485_Printf(const char *format, ...)
+{
+    char buffer[256];
+    va_list arg;
+    int len;
+
+    va_start(arg, format);
+    len = vsnprintf(buffer, sizeof(buffer), format, arg);
+    va_end(arg);
+
+    if (len &lt;= 0)
+    {
+        return len;
+    }
+    if (len &gt;= (int)sizeof(buffer))
+    {
+        len = (int)sizeof(buffer) - 1;
+    }
+
+    /* RS485_SendBytes() 内部负责方向切换、DMA/发送完成和回到接收态 */
+    return RS485_SendBytes((const uint8_t *)buffer, (uint16_t)len);
+}</code></pre></div>
+        <div class="trace"><div class="trace-item"><div><h3>格式化层</h3><p><span class="inline-code">va_list</span> + <span class="inline-code">vsnprintf()</span> 把数字、字符串和状态格式化到 256 字节缓冲区。</p></div></div><div class="trace-item"><div><h3>传输层</h3><p><span class="inline-code">my_printf()</span> 逐字节写 USART0；<span class="inline-code">RS485_Printf()</span> 把完整缓冲区交给 <span class="inline-code">RS485_SendBytes()</span>。</p></div></div><div class="trace-item"><div><h3>业务层</h3><p>任务和协议只描述“输出什么”，不再重复拼接字符串、控制方向脚或等待发送完成。</p></div></div></div>
+        <div class="code-container"><div class="code-header"><span>APP/User/main.c · 应用层实际调用</span><button class="copy-btn" data-target="uart-main-app">复制代码</button></div><pre><code id="uart-main-app">int main(void)
+{
+    uint16_t key_event;
+    System_Init();
+    OLED_Clear();
+    oled_printf(0, 0, "%s", TEAM_ID);
+    oled_printf(0, 1, "%s", "IDLE      ");
+
+    while (1)
+    {
+        led_disp(ucLed);
+        UsrFunction();
+
+        if (Key_Value != 0U)
+        {
+            key_event = Key_Value;
+            Key_Value = 0U;
+            if (key_event == 3U)
+            {
+                if (APP_TF_SaveConfig() == APP_TF_OK)
+                    RS485_Printf("TF SAVE OK\r\n");
+                else
+                    RS485_Printf("TF SAVE ERROR\r\n");
+            }
+        }
+    }
+}</code></pre></div>
+        <div class="callout"><strong>应用层边界</strong><span class="inline-code">main()</span> 负责持续运行和消费事件，<span class="inline-code">UsrFunction()</span> 负责周期任务，<span class="inline-code">my_printf()/RS485_Printf()</span> 负责输出，<span class="inline-code">RS485_SendBytes()</span> 才负责真正的总线发送。</div>
+    </div></section>
+
+    <section id="protocol" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">下一步：从 UART 字节流进入三类协议</h2><p class="section-lead">UART 只负责把字节送到 <span class="inline-code">RS485_Buffer</span>，协议层才决定这些字节属于 Modbus、Send_Ask 自定义协议还是 ASCLL 明文协议。</p>
+        <div class="cause-chain"><div><strong>接收驱动</strong>——DMA/中断把数据放入 <span class="inline-code">RS485_Buffer</span>，更新 <span class="inline-code">RS485_Len</span> 和 <span class="inline-code">RS485_Flag</span>。</div><div><strong>统一入口</strong>——<span class="inline-code">End_Task()</span> 按 Modbus → Send_Ask → ASCLL 的顺序识别协议。</div><div><strong>协议解析</strong>——<span class="inline-code">md_jie_xi()</span>、<span class="inline-code">bw_jie_xi()</span>、<span class="inline-code">ac_jie_xi()</span> 检查格式、长度、地址、版本和 CRC。</div><div><strong>业务任务</strong>——<span class="inline-code">APP_Modbus.c</span>、<span class="inline-code">BW_Task()</span>、<span class="inline-code">AC_Task()</span> 执行 ADC、DAC、Flash、报警和回复。</div></div>
+        <div class="grid grid-3"><article class="info-card"><h3>Modbus</h3><p>标准地址、功能码、寄存器区和 CRC，适合工业设备互联。</p></article><article class="info-card"><h3>Send_Ask</h3><p><span class="inline-code">A5 B6</span> 帧头、命令字、设备 ID、版本和十六进制文本回复。</p></article><article class="info-card"><h3>ASCLL</h3><p><span class="inline-code">command:</span> 明文命令和 <span class="inline-code">report:</span> 回复，适合人工调试。</p></article></div>
+        <div class="callout"><strong>完整协议课件</strong>协议帧、CRC、三路识别顺序、数据映射和应用层命令已经集中整理到 <span class="inline-code">嵌入式开发10：Modbus与自定义协议</span>，本课负责建立 UART/RS485 到协议入口的前置模型。<a href="../../嵌入式开发10：Modbus与自定义协议/HTML/index.html">进入协议课</a>。</div>
+    </div></section>
+
+    <section id="buffer" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第六步：缓冲区把中断和协议解析解耦</h2><p class="section-lead">驱动层要尽快把数据放入缓冲区，协议层再判断帧头、长度和 CRC。不要在中断里执行复杂字符串解析、Flash 写入或 OLED 整屏刷新。</p>
+        <div class="code-container"><div class="code-header"><span>教学重写 · 单生产者/单消费者环形缓冲区</span><button class="copy-btn" data-target="ring-buffer">复制代码</button></div><pre><code id="ring-buffer">typedef struct
+{
+    uint8_t  data[256];
+    volatile uint16_t read_index;
+    volatile uint16_t write_index;
+} uart_ring_t;
+
+static uart_ring_t uart_rx_ring;
+
+static uint8_t uart_ring_put(uint8_t byte)
+{
+    uint16_t next = (uint16_t)((uart_rx_ring.write_index + 1U) % 256U);
+    if (next == uart_rx_ring.read_index)
+    {
+        return 0U;       /* 满：不能静默覆盖旧数据 */
+    }
+    uart_rx_ring.data[uart_rx_ring.write_index] = byte;
+    uart_rx_ring.write_index = next;
+    return 1U;
+}</code></pre></div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="producer">生产者</button><button class="tab-btn" data-tab="consumer">消费者</button><button class="tab-btn" data-tab="overflow">溢出</button></div><div id="producer" class="tab-content active"><p>USART ISR 或 DMA 回调是生产者，只做搬运和记录，时间越短越好。</p></div><div id="consumer" class="tab-content"><p><span class="inline-code">RS485_Task()</span> 或协议任务是消费者，从缓冲区取出数据并完成解析、校验和业务分发。</p></div><div id="overflow" class="tab-content"><p>缓冲区满时要记录溢出计数或丢弃策略。不能让写指针悄悄追上读指针而覆盖尚未处理的数据。</p></div></div>
+        <div class="code-container"><div class="code-header"><span>APP_Usart.c · RS485 任务边界</span><button class="copy-btn" data-target="rs485-task">复制代码</button></div><pre><code id="rs485-task">void RS485_Task(void)
+{
+    if (RS485_Flag == 0U)
+    {
+        return;
+    }
+
+    /* 复制/取出 RS485_Buffer 中的 RS485_Len 个字节 */
+    /* 在任务上下文完成帧头、长度、CRC 和命令解析 */
+    /* 处理完成后清除 RS485_Flag，允许下一帧进入 */
+}</code></pre></div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">故障定位与实验验收</h2>
+        <div class="debug-list"><div class="debug-item"><strong>乱码</strong><span>检查 TX/RX 交叉、共地、波特率、数据位、停止位、校验和 GPIO 复用配置。</span></div><div class="debug-item"><strong>只收到半帧</strong><span>检查 DMA 长度计算、空闲标志清除和 frame_buf 是否在上一次处理前被覆盖。</span></div><div class="debug-item"><strong>RS485 只能发不能收</strong><span>检查 DIR 方向脚、发送完成 TC、接收 DMA 是否重新启动以及总线终端电阻。</span></div><div class="debug-item"><strong>偶尔丢帧</strong><span>检查 ISR 是否执行了复杂业务、缓冲区是否溢出、协议任务是否被长时间 Flash 操作阻塞。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：完成 USART0 + RS485 双链路验证</h3><ol><li>USART0 用串口助手发送可变长度文本，记录 <span class="inline-code">rx_len</span> 和 <span class="inline-code">rx_flag</span>。</li><li>用逻辑分析仪观察空闲间隔和 DMA 缓冲区长度变化。</li><li>RS485 发送前后测量 PA1 方向脚，确认发送完成后才回到接收。</li><li>构造两帧连续到达场景，观察单帧缓冲区和环形缓冲区的差异。</li></ol></div>
+        <div class="quiz"><h3>自测：RS485 发送结束后为什么等待 TC，而不是只等待 TBE？</h3><button class="quiz-option">A. TBE 只说明寄存器可写，TC 才说明最后一位已经发完</button><button class="quiz-option">B. TC 是 DMA 完成标志</button><button class="quiz-option">C. TBE 会关闭接收 DMA</button><div class="quiz-answer">答案：A。方向脚切换过早会截断最后一个字节的停止位，造成对端收不到完整帧。</div></div>
+        <div class="callout success"><strong>本课完成标准</strong>能够区分 UART 字节流与协议帧，画出 USART0 DMA/空闲中断链路，并解释 RS485 方向脚、TC 标志、缓冲区和任务解析之间的边界。</div>
+    </div></section>
+</main>
+<footer class="footer">嵌入式开发09 · UART / RS485 · 教学示例依据 081501/APP/Driver/USART 与 APP_Usart 整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

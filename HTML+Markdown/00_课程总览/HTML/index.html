@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>GD32 CIMC 硬件外设课程主线</title>
+    <link rel="stylesheet" href="assets/courseware.css">
+</head>
+<body class="course-page" data-course="00">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">从一个电平走到一套存储系统</h1>
+    <p class="subtitle">LED → KEY → UART → Modbus/自定义协议 → AD/DA → I²C OLED → SPI Flash → RTC</p>
+    <div class="course-meta"><span class="pill">GD32F470VE</span><span class="pill">Cortex-M4</span><span class="pill">寄存器 / 驱动 / 应用</span><span class="pill">由底层向上</span></div>
+</div></header>
+<nav class="top-nav"><ul>
+    <li><a class="active" href="#intro">主线目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#path">学习路径</a></li><li><a href="#next">后续四课</a></li><li><a href="#layers">知识层次</a></li><li><a href="#method">学习方法</a></li><li><a href="#check">总体验收</a></li>
+</ul></nav>
+<main>
+    <section id="intro" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">主线课程 · 从现象进入硬件</p>
+        <h2>先让一个引脚点亮，再让设备能够感知、通信、测量、显示和保存数据。</h2>
+        <p>这套课程不把外设当成孤立 API 来背，而是每一课都追问：电信号从哪里产生？芯片内部哪一层接住它？驱动如何把硬件变成函数？应用层又如何在任务中使用它？示例依据 <span class="inline-code">081501</span> GD32 工程重新组织，保留原定义名称，代码不直接整段搬运。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：一套单片机课程到底在学什么</h2>
+        <p class="section-lead">如果你还没有学过 C 语言、数字电路或单片机，可以把整套课程先看成“让一台小电脑逐渐学会观察、表达、测量、显示和记忆”。GD32 是这台小电脑的核心，GPIO、UART、ADC、I²C、SPI 等外设像它身上的不同器官；驱动是把器官变成可调用能力的接口；应用层则决定设备在真实场景中要完成什么任务。</p>
+        <div class="analogy-card"><strong>一座城市的比喻：从道路到业务</strong><p>芯片内核像城市的管理中心，时钟像统一的交通信号；GPIO 是通往外界的门，UART/I²C/SPI 是不同规则的道路，ADC 是把现实世界测量成数字的仪器，OLED 是公告栏，Flash 是不会因断电而消失的档案库。课程不要求你一开始记住所有道路规则，而是每次只增加一种能力，并且把它接回前面已经学会的“时钟—外设—驱动—任务—应用”链条。</p></div>
+        <h3>1. 为什么学习顺序从 LED 开始</h3>
+        <p>LED 是最小、最容易观察的闭环：程序开机后先打开 GPIO 外设时钟，再把一个引脚设置为输出，写入一个高或低电平，最终通过板级电路让灯亮或灭。这个过程同时训练了三个重要习惯：知道软件变量和物理引脚不是同一回事；知道初始化必须有顺序；知道一个功能要沿着“应用请求→驱动接口→寄存器→引脚→现象”追踪。后面的按键、串口、ADC、OLED 和 Flash 虽然更复杂，但都在重复这个底层思路。</p>
+        <h3>2. 前置四课和六门外设课如何接起来</h3>
+        <div class="cause-chain"><div><strong>工程结构</strong>——先找到 `main.c`、Driver、Function、Protocol 和芯片库，知道每类代码放在哪里。</div><div><strong>系统时基</strong>——让系统拥有统一的 1 ms 时间尺，避免每个任务用自己的死循环估算时间。</div><div><strong>裸机调度</strong>——用 `UsrFunction()` 按周期调用 `led_task()`、`Key_Stat()`、`ADC_PC0_Task()`、`Flash_Task()` 等任务。</div><div><strong>外设能力</strong>——LED 输出、KEY 输入、UART 字节流、AD/DA 连续量、I²C OLED 显示、SPI Flash 存储依次接入系统。</div><div><strong>应用闭环</strong>——按键产生事件，ADC 产生数据，UART 输出状态，OLED 显示结果，Flash 保存配置，所有模块共同服务真实业务。</div></div>
+        <h3>3. 看到一个函数时，先问四个问题</h3>
+        <div class="term-grid"><div class="term-card"><strong>它操作谁</strong><span>是 GPIO、定时器、DMA、USART、ADC，还是外部器件？</span></div><div class="term-card"><strong>数据去哪</strong><span>数据从引脚进 RAM，还是从 RAM 经总线送到外部器件？</span></div><div class="term-card"><strong>谁在调用</strong><span>是启动初始化、SysTick、中断、`UsrFunction()` 还是主循环？</span></div></div>
+        <div class="misconception"><strong>常见误解：课程越往后，只需要背越来越多的 API。</strong><p>真正的学习目标是建立可迁移的因果链。知道 UART 的帧边界，就能理解 I²C 的 START/ACK；理解任务周期，就能判断 OLED 刷新和 Flash 写入为什么不能随意放进中断；理解驱动边界，就不会把业务文案写进底层寄存器函数。</p></div>
+    </div></section>
+
+    <section id="path" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">七个台阶，逐步扩大系统能力</h2><p class="section-lead">前一课建立的模型会在后一课继续使用：LED 让你认识 GPIO 输出，KEY 让你理解输入和状态，UART 让你看到字节流，协议课让你把字节组织成可识别的命令，AD/DA 让你处理连续量，OLED 让你掌握 I²C 和显存，SPI Flash 让你开始管理非易失数据。</p>
+        <div class="lesson-map">
+            <div class="lesson-map-item"><strong>01 · LED</strong><span>GPIO 输出与电平</span></div>
+            <div class="lesson-map-item"><strong>02 · KEY</strong><span>输入、消抖与事件</span></div>
+            <div class="lesson-map-item"><strong>03 · UART</strong><span>字节流与数据帧</span></div>
+            <div class="lesson-map-item"><strong>04 · 协议</strong><span>Modbus 与自定义协议</span></div>
+            <div class="lesson-map-item"><strong>05 · AD/DA</strong><span>连续量与采样</span></div>
+            <div class="lesson-map-item"><strong>06 · I²C OLED</strong><span>总线、命令与显存</span></div>
+            <div class="lesson-map-item"><strong>07 · SPI Flash</strong><span>页、扇区与文件</span></div>
+        </div>
+        <div class="callout" style="margin-top:18px"><strong>协议课入口</strong>UART 课程建立字节流和 RS485 基础，协议课程继续讲三类协议的识别、CRC、业务映射和回复发送：<a href="../../嵌入式开发10：Modbus与自定义协议/HTML/index.html">打开《Modbus与自定义协议》</a>。</div>
+        <div class="callout success" style="margin-top:14px"><strong>系统工程扩展入口</strong>完成 SPI Flash 后进入 RTC，先让设备拥有可靠的年月日时分秒，再继续完成 SD/FATFS、低功耗和 Bootloader 三课：<a href="../../嵌入式开发：RTC/HTML/index.html">打开《RTC 实时时钟与时间管理》</a>。</div>
+        <div class="grid grid-3" style="margin-top:20px">
+            <article class="info-card"><div class="icon">OUT</div><h3>从 GPIO 开始</h3><p>LED 课程先解释端口时钟、输出模式、推挽结构和高低电平，再讲 <span class="inline-code">LED_Init()</span> 与 <span class="inline-code">led_disp()</span> 的分层。</p></article>
+            <article class="info-card"><div class="icon">BUS</div><h3>进入数据链路</h3><p>KEY、UART、I²C、SPI 都会把“单个引脚变化”组织成有顺序的数据。课程会画出时序，说明每一位数据在什么时候有效。</p></article>
+            <article class="info-card"><div class="icon">DATA</div><h3>形成应用闭环</h3><p>协议层把 UART 字节分发到统一业务，AD/DA、OLED 和 Flash 共同完成采集、显示、保存与回读，最后把多个任务放回 <span class="inline-code">UsrFunction()</span>。</p></article>
+        </div>
+    </div></section>
+
+    <section id="next" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">主线之后：四课系统工程扩展</h2>
+        <p class="section-lead">七门外设主线解决“设备如何输出、输入、通信、测量、显示和保存数据”。后续四课继续把这些能力组织成可长期运行的设备系统，只完成系统工程方向，不加入 PID、电机或其他电赛扩展。</p>
+        <div class="grid grid-2">
+            <article class="info-card"><div class="level-badge">第 1 课</div><h3>RTC 实时时钟与时间管理</h3><p>从 LXTAL、预分频和备份寄存器开始，学习时间读取、校时、BCD、Unix 时间戳，并把时间接入 <span class="inline-code">my_printf()</span>、<span class="inline-code">RS485_Printf()</span>、OLED、报警记录和 Flash。</p><a href="../../嵌入式开发：RTC/HTML/index.html">进入 RTC 课件 →</a></article>
+            <article class="info-card"><div class="level-badge">第 2 课</div><h3>SD 卡与 FATFS 文件系统</h3><p>从扇区、块、簇和文件系统开始，学习 SD 卡底层访问、挂载、文件读写、日志保存、掉电同步以及 ADC 数据记录。</p><a href="../../嵌入式开发：SD卡与FATFS/HTML/index.html">进入 SD/FATFS 课件 →</a></article>
+            <article class="info-card"><div class="level-badge">第 3 课</div><h3>低功耗与唤醒管理</h3><p>学习运行、睡眠、深度睡眠和待机模式，理解 RTC、按键、UART 和外部中断如何成为唤醒源，并处理任务调度和外设恢复。</p><a href="../../嵌入式开发：低功耗与唤醒/HTML/index.html">进入低功耗课件 →</a></article>
+            <article class="info-card"><div class="level-badge">第 4 课</div><h3>Bootloader、参数区与升级流程</h3><p>学习程序区、参数区、向量表、固件校验、分包升级、断电保护和失败回滚，并通过协议触发安全升级。</p><a href="../../嵌入式开发：Bootloader与升级/HTML/index.html">进入 Bootloader 课件 →</a></article>
+        </div>
+        <div class="callout warning"><strong>范围说明</strong>本阶段只制作以上四课；PID、电机控制和其他电赛扩展不纳入后续课件。</div>
+    </div></section>
+
+    <section id="layers" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">每一课固定穿过五层</h2><p class="section-lead">“底层详细”不是堆砌寄存器名称，而是让每个名字都能回到信号、状态和调用链。</p>
+        <div class="trace">
+            <div class="trace-item"><div><h3>第 1 层：现实世界的现象</h3><p>灯是否亮、按键是否抖动、串口是否收到字节、电压是多少、屏幕为何不刷新、Flash 是否读回旧数据。</p></div></div>
+            <div class="trace-item"><div><h3>第 2 层：芯片外设和电气规则</h3><p>包括 GPIO 模式、上拉下拉、波特率、采样保持、I²C 起始/ACK、SPI 时钟边沿、Flash 忙状态等。</p></div></div>
+            <div class="trace-item"><div><h3>第 3 层：GD32 驱动封装</h3><p>定位 `081501/APP/Driver` 下的头文件、宏、初始化函数、中断入口和缓冲区。</p></div></div>
+            <div class="trace-item"><div><h3>第 4 层：功能任务</h3><p>解释 <span class="inline-code">Key_Stat()</span>、<span class="inline-code">RS485_Task()</span>、<span class="inline-code">ADC_PC0_Task()</span>、<span class="inline-code">Flash_Task()</span> 为什么要在特定时机执行。</p></div></div>
+            <div class="trace-item"><div><h3>第 5 层：调试和迁移</h3><p>给出测量点、故障现象、边界条件和练习，不把教学代码伪装成无需配置就能直接编译的完整工程。</p></div></div>
+        </div>
+        <div class="callout"><strong>阅读原则</strong>看到一个函数时，至少能回答四个问题：它操作哪组硬件？数据从哪来、到哪去？谁调用它？它失败时能观察到什么现象？</div>
+    </div></section>
+
+    <section id="method" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">课件页面如何使用</h2>
+        <div class="grid grid-2">
+            <article class="info-card"><div class="level-badge">先看现象</div><h3>不要先背 API</h3><p>先看引脚连接、信号波形或实际屏幕现象，再沿着页面中的“调用链”回到驱动和硬件。</p></article>
+            <article class="info-card"><div class="level-badge">再看底层</div><h3>每个 API 都有来路</h3><p>代码块会标明原工程文件、GD32 外设配置、保留的定义名以及教学重写时省略的依赖。</p></article>
+            <article class="info-card"><div class="level-badge">最后做实验</div><h3>用可观察结果验收</h3><p>每课不只问“会不会调用函数”，还要能够用示波器、串口助手、逻辑分析仪或屏幕现象证明理解。</p></article>
+            <article class="info-card"><div class="level-badge">回到工程</div><h3>建立搜索路径</h3><p>从课件中的函数名回到 <span class="inline-code">081501</span>，再追踪头文件、调用者和硬件资源，而不是直接复制片段。</p></article>
+        </div>
+    </div></section>
+
+    <section id="check" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">整条主线的最终验收</h2><p class="section-lead">完成七课主线后，应该能够把一个输入事件变成可显示、可通信、可保存的系统动作，并使用 RTC 为日志和协议提供统一时间。</p>
+        <div class="grid grid-3"><article class="info-card"><h3>输入</h3><p>用 KEY 产生稳定的短按、长按或双击事件，知道消抖和事件锁存分别解决什么问题。</p></article><article class="info-card"><h3>处理</h3><p>用 UART 传输数据，用 ADC 采集电压，用任务调度控制周期，不在中断里做长时间业务处理。</p></article><article class="info-card"><h3>反馈与存储</h3><p>用 I²C OLED 显示状态，用 SPI Flash 保存配置或记录，并说明页写、扇区擦除和掉电风险。</p></article></div>
+        <div class="quiz"><h3>总体验收：为什么课程顺序要从 LED 开始？</h3><button class="quiz-option">A. 因为 LED 代码最短，可以先建立 GPIO 和调用链模型</button><button class="quiz-option">B. 因为所有外设都只能使用 GPIO</button><button class="quiz-option">C. 因为 LED 不需要初始化</button><div class="quiz-answer">答案：A。LED 让学员先建立“时钟—引脚—驱动—应用”的最小闭环，后面的输入、通信、采样和存储都在这个闭环上继续扩展。</div></div>
+    </div></section>
+</main>
+<footer class="footer">GD32 CIMC 硬件外设与系统工程课程 · 依据 081501 工程与参考课件重新组织</footer>
+<script src="assets/courseware.js"></script>
+</body>
+</html>

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>第 03 课：裸机任务调度器</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="03">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">裸机任务调度器</h1>
+    <p class="subtitle">让主循环从“不断重复”变成“按时间组织工作”</p>
+    <div class="course-meta"><span class="pill">函数指针</span><span class="pill">周期任务</span><span class="pill">非抢占式</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#model">核心模型</a></li><li><a href="#code">教学代码</a></li><li><a href="#table">任务设计</a></li><li><a href="#practice">练习</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">第 03 课 · 让任务各司其职</p>
+        <h2>裸机调度器不是把代码变复杂，而是把“什么时候做什么”写清楚。</h2>
+        <p>本课参考 <span class="inline-code">081501/APP/Function/Function.c</span> 与 <span class="inline-code">081501/APP/Function/Function.h</span>。示例保留原工程中的 <span class="inline-code">task_t</span>、<span class="inline-code">scheduler_task</span>、<span class="inline-code">UsrFunction()</span> 和任务函数名，只对代码编排和注释进行教学化整理。</p>
+    </div></section>
+
+    <section id="from-zero" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">从零理解：调度器就是一张会自动检查的工作日程表</h2>
+        <p class="section-lead">裸机程序通常只有一个主循环，但系统又同时需要扫描按键、更新 LED、处理串口、计算 ADC、刷新 OLED 和保存 Flash。任务调度器并不会凭空创造多核 CPU，它做的是把“谁负责什么、多久检查一次、到期后推进哪一步”写成一张表，让主循环按照时间依次检查。</p>
+        <div class="analogy-card"><strong>生活中的对应关系：前台按日程叫号</strong><p>前台手里有一张日程表：每位工作人员对应一个任务，每项工作有自己的间隔和上次办理时间。前台每次拿当前时刻与表格比较，到期就叫下一位工作人员办理一小步，办理完成后马上回到前台。它不是把一个人强行切走，而是要求每位工作人员不要占用柜台太久。</p></div>
+        <h3>1. `task_t` 的三个字段各自回答一个问题</h3>
+        <div class="cause-chain"><div><strong>`task_func`</strong>——这次到期应该调用哪个函数，例如 `Key_Stat` 或 `APP_TF_RecordTask`。</div><div><strong>`rate_ms`</strong>——多久检查/执行一次，单位是毫秒，必须和系统时基的单位一致。</div><div><strong>`last_run`</strong>——上一次执行时系统时间是多少，用来计算本次是否已经到期。</div><div><strong>`UsrFunction()`</strong>——调度器入口，在主循环中读取当前时间并逐项检查任务表。</div></div>
+        <h3>2. 函数指针为什么像“任务地址标签”</h3>
+        <p>普通函数调用是在代码中写死函数名；函数指针则可以把“某个函数的入口地址”保存到结构体里。调度器不需要知道 `Key_Stat()` 内部如何消抖，也不需要知道 `ADC_PC0_Task()` 如何换算电压，它只要执行 <span class="inline-code">scheduler_task[i].task_func()</span>，就能调用当前表格指定的任务。这种设计把“调度规则”和“业务实现”分开，也解释了为什么新增任务通常是增加函数和表项，而不是重写整个主循环。</p>
+        <h3>3. 非抢占式调度器的边界</h3>
+        <p>当前任务开始执行后，调度器不会自动把它切走；只有函数返回，主循环才会检查后面的任务。因此任务内部不能使用长时间阻塞的 <span class="inline-code">while</span>、大段延时、等待串口完成或一次性擦写大量 Flash。若某项工作确实需要较长时间，应拆成“准备、执行、收尾”等状态，每次只推进一步，下次到期再继续。这样 KEY 扫描、UART 接收和实时采样才不会被低频业务拖住。</p>
+        <h3>4. 周期选择不是“越快越好”</h3>
+        <div class="term-grid"><div class="term-card"><strong>快速任务</strong><span>KEY 扫描、短状态推进，关注响应时间，函数本身必须很短。</span></div><div class="term-card"><strong>中速任务</strong><span>ADC 结果处理、显示状态更新，需要平衡刷新频率和总线占用。</span></div><div class="term-card"><strong>低速任务</strong><span>日志保存、配置写入、周期上报，频率低但要警惕阻塞和存储寿命。</span></div></div>
+        <div class="misconception"><strong>常见误解：任务周期就是任务一定每隔这么久精确执行。</strong><p>裸机调度器通常只能保证“主循环检查到且任务没有被前面任务拖住时，尽量按周期执行”。任务执行时间、主循环其他工作、中断占用和阻塞操作都会引入抖动。工程上要同时关注周期、执行时长和允许的最坏延迟。</p></div>
+    </div></section>
+
+    <section id="model" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">三个字段，回答三个问题</h2><p class="section-lead">每个周期任务都要说明：执行哪个函数？多久执行一次？上一次什么时候执行？</p>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">🎯</div><h3>执行谁？</h3><p><span class="inline-code">task_func</span> 保存函数入口，例如 <span class="inline-code">Key_Stat</span>。调度器不需要知道函数内部细节，只负责在合适的时候调用它。</p></article><article class="info-card"><div class="icon">⏱️</div><h3>多久一次？</h3><p><span class="inline-code">rate_ms</span> 保存周期，例如按键扫描周期或 TF 记录周期。</p></article><article class="info-card"><div class="icon">🕘</div><h3>上次何时执行？</h3><p><span class="inline-code">last_run</span> 保存时间戳。下次进入调度器时，用当前时间减去它，判断是否到期。</p></article></div>
+        <div class="flow"><div class="flow-box">主循环进入</div><div class="flow-arrow">→</div><div class="flow-box">读取当前时间</div><div class="flow-arrow">→</div><div class="flow-box">逐个比较周期</div><div class="flow-arrow">→</div><div class="flow-box">到期执行一步</div></div>
+    </div></section>
+
+    <section id="code" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">教学重写：Function.h 与 Function.c</h2><p class="section-lead">下面保留原工程的结构体、数组、字段和任务函数名，只将代码压缩到课堂需要的范围，并把每个字段的作用写在旁边。</p>
+        <div class="code-container"><div class="code-header"><span>APP/Function/Function.h · 定义名称保持一致</span><button class="copy-btn" data-target="job-type">复制代码</button></div><pre><code id="job-type">typedef struct
+{
+    void (*task_func)(void);  /* 任务函数 */
+    uint32_t rate_ms;         /* 执行周期 */
+    uint32_t last_run;        /* 上次运行时间 */
+} task_t;</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>APP/Function/Function.c · 教学重排</span><button class="copy-btn" data-target="poll-code">复制代码</button></div><pre><code id="poll-code">static task_t scheduler_task[] =
+{
+    {Key_Stat,              KEY_SCAN_PERIOD_MS, 0U},
+    {End_Task,               5U,                0U},
+    {INAD3344_Task,          1U,                0U},
+    {AD3344_task,          100U,                0U},
+    {APP_AD3344_CS2_Task,    1U,                0U},
+    {md_ji_cun_qi_maker,    20U,                0U},
+    {APP_TF_RecordTask,   1000U,                0U},
+    {INAAD3344_RS485_Task,1000U,                0U},
+};
+
+void UsrFunction(void)
+{
+    uint8_t i;
+    uint32_t now_time = get_system_ms();
+
+    for (i = 0U; i &lt; task_num; i++)
+    {
+        if ((uint32_t)(now_time - scheduler_task[i].last_run) &gt;=
+            scheduler_task[i].rate_ms)
+        {
+            scheduler_task[i].last_run = now_time;
+            scheduler_task[i].task_func();
+        }
+    }
+}</code></pre></div>
+        <div class="callout warning"><strong>非抢占式意味着什么</strong>如果 <span class="inline-code">APP_TF_RecordTask()</span> 或其他任务内部执行很长时间，调度器不会自动把它“切走”。后面的任务只能等它返回，所以原工程中的任务函数也应尽量短小，长工作要拆成多个步骤。</div>
+    </div></section>
+
+    <section id="table" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">如何理解原工程中的任务周期</h2><p class="section-lead">下面直接使用 `081501/APP/Function/Function.c` 中的任务定义名称，先看周期，再分析每个任务的职责。</p>
+        <div class="table-wrap"><table><thead><tr><th>原工程任务</th><th>周期</th><th>功能类别</th><th>课堂解释</th></tr></thead><tbody>
+            <tr><td><span class="inline-code">Key_Stat</span></td><td>KEY_SCAN_PERIOD_MS</td><td>按键扫描与消抖</td><td>周期不宜过长，否则输入反馈会变慢。</td></tr>
+            <tr><td><span class="inline-code">End_Task</span></td><td>5 ms</td><td>协议识别与统一分发</td><td>先判断 Modbus，再判断 Send_Ask 和 ASCLL，确认接收区所有权后交给应用任务。</td></tr>
+            <tr><td><span class="inline-code">INAD3344_Task</span></td><td>1 ms</td><td>采样相关处理</td><td>频率较高，函数必须短，不能把完整计算一次做完。</td></tr>
+            <tr><td><span class="inline-code">AD3344_task</span></td><td>100 ms</td><td>AD3344 功能处理</td><td>周期与数据稳定时间、计算量共同决定。</td></tr>
+            <tr><td><span class="inline-code">md_ji_cun_qi_maker</span></td><td>20 ms</td><td>寄存器或协议相关工作</td><td>每次只推进一步，避免在任务中长时间等待。</td></tr>
+            <tr><td><span class="inline-code">APP_TF_RecordTask</span></td><td>1000 ms</td><td>TF 卡或日志记录</td><td>低频执行，但要特别警惕文件系统操作的阻塞时间。</td></tr>
+            <tr><td><span class="inline-code">INAAD3344_RS485_Task</span></td><td>1000 ms</td><td>RS485 周期处理</td><td>通信任务需要和 DMA、中断及协议状态配合。</td></tr>
+        </tbody></table></div>
+        <div class="grid grid-2" style="margin-top:20px"><article class="info-card"><h3>为什么保留原任务名</h3><p>学员可以从课件直接回到工程搜索 <span class="inline-code">Key_Stat</span>、<span class="inline-code">INAD3344_Task</span> 或 <span class="inline-code">APP_TF_RecordTask</span>，不需要再做一次名称转换。</p></article><article class="info-card"><h3>周期不是越快越好</h3><p>周期越短，响应可能越快，但 CPU 占用和调度开销也会上升。应根据事件频率、处理时长和允许延迟一起决定。</p></article></div>
+        <div class="callout"><strong>协议任务的调度边界</strong><span class="inline-code">End_Task()</span> 只负责识别和分发，<span class="inline-code">BW_Task()</span>、<span class="inline-code">AC_Task()</span> 和 Modbus 应用处理负责推进业务。协议任务不能在调度器中无限等待串口、擦写 Flash 或执行复位，否则会拖慢 KEY、采样和其他周期任务。</div>
+        <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="run-once">一次轮询发生什么</button><button class="tab-btn" data-tab="add-job">如何增加任务</button><button class="tab-btn" data-tab="split-job">如何拆分长任务</button></div>
+            <div id="run-once" class="tab-content active"><div class="timeline"><div class="timeline-item"><h3>主循环调用</h3><p><span class="inline-code">UsrFunction()</span> 读取一次当前时间。</p></div><div class="timeline-item"><h3>逐项判断</h3><p>每个 <span class="inline-code">scheduler_task</span> 分别与自己的 <span class="inline-code">last_run</span> 比较。</p></div><div class="timeline-item"><h3>到期执行</h3><p>到期任务运行一小步，然后记录新的时间戳。</p></div></div></div>
+            <div id="add-job" class="tab-content"><div class="code-container"><div class="code-header"><span>教学示例：调整原有任务周期</span></div><pre><code>static task_t scheduler_task[] =
+{
+    {Key_Stat,          KEY_SCAN_PERIOD_MS, 0U},
+    {APP_TF_RecordTask, 500U,               0U},
+};</code></pre></div><p>这里保留原任务函数名，只演示周期调整；真实修改前还要确认文件记录频率是否能满足存储介质和业务需求。</p></div>
+            <div id="split-job" class="tab-content"><div class="code-container"><div class="code-header"><span>教学示例：保持 APP_TF_RecordTask 短小</span></div><pre><code>void APP_TF_RecordTask(void)
+{
+    /* 教学示意：一次调用只推进一个阶段 */
+    if (/* 当前处于准备阶段 */)
+    {
+        /* 准备一小块数据，然后返回 */
+        return;
+    }
+
+    if (/* 当前处于写入阶段 */)
+    {
+        /* 写入一小块数据，然后返回 */
+        return;
+    }
+
+    /* 当前处于结束阶段，完成后等待下一次调度 */
+}</code></pre></div><p>示例只保留原任务函数名，不新增工程函数定义；每次只做一个小步骤，下一次调度再继续。</p></div>
+        </div>
+    </div></section>
+
+    <section id="practice" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">练习与验收</h2>
+        <div class="grid grid-3"><article class="info-card"><h3>练习 1：解释类型</h3><p>不用看答案，说明函数指针、周期字段和时间戳字段分别解决什么问题。</p></article><article class="info-card"><h3>练习 2：设计周期</h3><p>为 LED 心跳、按键扫描、OLED 刷新和日志保存选择周期，并写出原因。</p></article><article class="info-card"><h3>练习 3：找阻塞点</h3><p>检查一个任务中的 while、发送等待和文件写入，判断它是否可能拖慢后续任务。</p></article></div>
+        <div class="quiz"><h3>自测：哪个任务最适合放进较短周期？</h3><button class="quiz-option">A. 复杂的文件整理</button><button class="quiz-option">B. 很短的采样状态推进</button><button class="quiz-option">C. 等待用户输入的死循环</button><div class="quiz-answer">答案：B。短周期任务必须执行快、能返回；复杂文件操作和死循环都会破坏其他任务的及时性。</div></div>
+        <div class="callout success"><strong>本课验收标准</strong>学员能独立写出一个包含 2～3 个教学任务的任务表，解释每个周期的选择，并指出非抢占式调度器最容易出现的阻塞风险。</div>
+    </div></section>
+</main>
+<footer class="footer">第 03 课 · 教学示例依据 081501 的任务调度思想整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>
