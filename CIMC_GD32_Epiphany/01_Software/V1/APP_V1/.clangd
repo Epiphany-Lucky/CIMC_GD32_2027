@@ -1,0 +1,47 @@
+# EIDE + GD32F470 + Keil ARMCC5 通用 clangd 配置
+#
+# 配置放在 APP 根目录，覆盖 Function、Driver、User 和 project 下的源文件。
+# EIDE 的 ARMCC5 编译命令位于 project/build/<target>/compile_commands.json。
+# 若以后改了 EIDE 目标名，只需要把 CompilationDatabase 改成新的目录。
+
+CompileFlags:
+  CompilationDatabase: ./project/build/Epiphany_GD32_CIMC
+
+  # 用 Clang 的 ARM 目标模拟 Cortex-M4F，避免把 GD32/CMSIS 头文件按桌面平台解析。
+  Add:
+    - --target=arm-none-eabi
+    - -mcpu=cortex-m4
+    - -mthumb
+    - -mfpu=fpv4-sp-d16
+    - -mfloat-abi=hard
+    - -fms-extensions
+    - -DUSE_STDPERIPH_DRIVER
+    - -DGD32F470
+    - -D__value_in_regs=
+    - -isystemD:/keil/Keil_V5/ARM/ARMCC/include
+    - -ferror-limit=0
+
+  # ARMCC5 专属参数不能直接交给 clangd。
+  Remove:
+    - --cpu
+    - --li
+    - --c99
+    - --split_sections
+    - --diag_suppress=*
+    - --no_depend_system_headers
+    - --depend
+    - --strict
+    - --enum_is_int
+    - --gnu
+    - --apcs=*
+    - --signed_chars
+    - --split_ldm
+    - --execute_only
+    - -Otime
+    - --pd
+
+Diagnostics:
+  # ARMCC/CMSIS 兼容宏和 pragma 不影响 clangd 的补全、跳转和定义解析。
+  Suppress:
+    - -Wunknown-pragmas
+    - -Wignored-attributes
