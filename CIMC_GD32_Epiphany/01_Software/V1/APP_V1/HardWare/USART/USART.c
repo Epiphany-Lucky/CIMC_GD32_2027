@@ -1,0 +1,200 @@
+#include "USART.h"
+
+#define USART0_TX_DMA             DMA1
+#define USART0_TX_DMA_CHANNEL     DMA_CH7
+#define USART0_TX_DMA_SUBPERI     DMA_SUBPERI4
+
+static volatile uint8_t s_usart0_dma_tx_busy;
+
+static void usart0_dma_clear_flags(void)
+{
+    dma_flag_clear(USART0_TX_DMA, USART0_TX_DMA_CHANNEL, DMA_FLAG_FEE);
+    dma_flag_clear(USART0_TX_DMA, USART0_TX_DMA_CHANNEL, DMA_FLAG_SDE);
+    dma_flag_clear(USART0_TX_DMA, USART0_TX_DMA_CHANNEL, DMA_FLAG_TAE);
+    dma_flag_clear(USART0_TX_DMA, USART0_TX_DMA_CHANNEL, DMA_FLAG_HTF);
+    dma_flag_clear(USART0_TX_DMA, USART0_TX_DMA_CHANNEL, DMA_FLAG_FTF);
+}
+
+static void usart0_dma_tx_finish(void)
+{
+    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_DISABLE);
+    dma_channel_disable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+    usart0_dma_clear_flags();
+    s_usart0_dma_tx_busy = 0U;
+}
+
+static void usart0_dma_tx_init(void)
+{
+    dma_single_data_parameter_struct dma_init_struct;
+
+    rcu_periph_clock_enable(RCU_DMA1);
+
+    dma_deinit(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+    dma_single_data_para_struct_init(&dma_init_struct);
+    dma_init_struct.direction = DMA_MEMORY_TO_PERIPH;
+    dma_init_struct.memory0_addr = 0U;
+    dma_init_struct.memory_inc = DMA_MEMORY_INCREASE_ENABLE;
+    dma_init_struct.number = 0U;
+    dma_init_struct.periph_addr = (uint32_t)&USART_DATA(USART0);
+    dma_init_struct.periph_inc = DMA_PERIPH_INCREASE_DISABLE;
+    dma_init_struct.periph_memory_width = DMA_PERIPH_WIDTH_8BIT;
+    dma_init_struct.circular_mode = DMA_CIRCULAR_MODE_DISABLE;
+    dma_init_struct.priority = DMA_PRIORITY_HIGH;
+    dma_single_data_mode_init(USART0_TX_DMA,
+                              USART0_TX_DMA_CHANNEL,
+                              &dma_init_struct);
+    dma_channel_subperipheral_select(USART0_TX_DMA,
+                                     USART0_TX_DMA_CHANNEL,
+                                     USART0_TX_DMA_SUBPERI);
+    dma_circulation_disable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_DISABLE);
+    dma_channel_disable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+    usart0_dma_clear_flags();
+    s_usart0_dma_tx_busy = 0U;
+}
+
+void USART0_Init(uint32_t baudrate)
+{
+    /* Enable GPIOA and USART0 clocks. */
+    rcu_periph_clock_enable(RCU_GPIOA);
+    rcu_periph_clock_enable(RCU_USART0);
+
+    /* PA9: USART0_TX, PA10: USART0_RX, both use AF7. */
+    gpio_af_set(USART0_GPIO_PORT, USART0_GPIO_AF, USART0_GPIO_PINS);
+    gpio_mode_set(USART0_GPIO_PORT,
+                  GPIO_MODE_AF,
+                  GPIO_PUPD_PULLUP,
+                  USART0_GPIO_PINS);
+    gpio_output_options_set(USART0_GPIO_PORT,
+                            GPIO_OTYPE_PP,
+                            GPIO_OSPEED_50MHZ,
+                            USART0_GPIO_PINS);
+
+    /* USART0: 8 data bits, no parity, 1 stop bit, no hardware flow control. */
+    usart_deinit(USART0);
+    usart_baudrate_set(USART0, baudrate);
+    usart_word_length_set(USART0, USART_WL_8BIT);
+    usart_stop_bit_set(USART0, USART_STB_1BIT);
+    usart_parity_config(USART0, USART_PM_NONE);
+    usart_hardware_flow_rts_config(USART0, USART_RTS_DISABLE);
+    usart_hardware_flow_cts_config(USART0, USART_CTS_DISABLE);
+    usart_receive_config(USART0, USART_RECEIVE_ENABLE);
+    usart_transmit_config(USART0, USART_TRANSMIT_ENABLE);
+    usart_enable(USART0);
+
+    usart0_dma_tx_init();
+}
+
+void USART0_SendByte(uint8_t data)
+{
+    usart_data_transmit(USART0, data);
+
+    while (RESET == usart_flag_get(USART0, USART_FLAG_TBE))
+    {
+    }
+}
+
+void USART0_SendString(const char *string)
+{
+    if (string == 0)
+    {
+        return;
+    }
+
+    while (*string != '\0')
+    {
+        USART0_SendByte((uint8_t)*string);
+        string++;
+    }
+}
+
+uint8_t USART0_ReadByte(uint8_t *data)
+{
+    if (data == 0)
+    {
+        return 0U;
+    }
+
+    if (RESET == usart_flag_get(USART0, USART_FLAG_RBNE))
+    {
+        return 0U;
+    }
+
+    *data = (uint8_t)usart_data_receive(USART0);
+    return 1U;
+}
+
+uint8_t USART0_DMA_Send(const uint8_t *data, uint16_t length)
+{
+    if ((data == 0) || (length == 0U))
+    {
+        return 0U;
+    }
+
+    if (USART0_DMA_IsBusy() != 0U)
+    {
+        return 0U;
+    }
+
+    dma_channel_disable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_DISABLE);
+    usart0_dma_clear_flags();
+    dma_memory_address_config(USART0_TX_DMA,
+                              USART0_TX_DMA_CHANNEL,
+                              DMA_MEMORY_0,
+                              (uint32_t)data);
+    dma_transfer_number_config(USART0_TX_DMA,
+                               USART0_TX_DMA_CHANNEL,
+                               length);
+
+    usart_flag_clear(USART0, USART_FLAG_TC);
+    s_usart0_dma_tx_busy = 1U;
+    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_ENABLE);
+    dma_channel_enable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);
+
+    return 1U;
+}
+
+uint8_t USART0_DMA_IsBusy(void)
+{
+    if (s_usart0_dma_tx_busy == 0U)
+    {
+        return 0U;
+    }
+
+    if ((dma_flag_get(USART0_TX_DMA,
+                      USART0_TX_DMA_CHANNEL,
+                      DMA_FLAG_FEE) != RESET) ||
+        (dma_flag_get(USART0_TX_DMA,
+                      USART0_TX_DMA_CHANNEL,
+                      DMA_FLAG_SDE) != RESET) ||
+        (dma_flag_get(USART0_TX_DMA,
+                      USART0_TX_DMA_CHANNEL,
+                      DMA_FLAG_TAE) != RESET))
+    {
+        usart0_dma_tx_finish();
+        return 0U;
+    }
+
+    if (dma_flag_get(USART0_TX_DMA,
+                     USART0_TX_DMA_CHANNEL,
+                     DMA_FLAG_FTF) == RESET)
+    {
+        return 1U;
+    }
+
+    if (usart_flag_get(USART0, USART_FLAG_TC) == RESET)
+    {
+        return 1U;
+    }
+
+    usart0_dma_tx_finish();
+    return 0U;
+}
+
+void USART0_DMA_Wait(void)
+{
+    while (USART0_DMA_IsBusy() != 0U)
+    {
+    }
+}

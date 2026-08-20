@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#007AFF">
+    <title>嵌入式开发00：GD32底层扫盲</title>
+    <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+</head>
+<body class="course-page" data-course="00">
+<div class="progress-bar"></div>
+<header class="site-header"><div class="header-content">
+    <div class="brand">GD32 CIMC · EMBEDDED TRAINING</div>
+    <h1 class="title">GD32 底层扫盲：从宏、枚举到参数结构体</h1>
+    <p class="subtitle">看懂标准外设库，知道每个字段最后改了哪一个寄存器</p>
+    <div class="course-meta"><span class="pill">GD32F4xx</span><span class="pill">CMSIS</span><span class="pill">标准外设库</span><span class="pill">结构体初始化</span></div>
+</div></header>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#layers">底层分层</a></li><li><a href="#names">常见名字</a></li><li><a href="#structs">参数结构体</a></li><li><a href="#flow">初始化链路</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<main>
+    <section id="goal" class="section" data-reveal><div class="hero-card">
+        <p class="eyebrow">前置基础课 · 进入 LED、KEY、UART、DMA 之前</p>
+        <h2>底层代码不是魔法 API，而是把配置值沿着函数、宏和寄存器写进芯片。</h2>
+        <p>本课依据当前 GD32F4xx 工程、CMSIS 头文件和标准外设库整理，重点建立一条可迁移的阅读方法：先辨认名字的类别，再追到结构体字段或寄存器位，最后回到引脚、总线和任务现象。</p>
+    </div></section>
+
+    <section id="layers" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第一层：一行底层代码经过哪些层</h2>
+        <div class="trace"><div class="trace-item"><div><h3>系统入口</h3><p><span class="inline-code">System_Init()</span> 决定何时初始化 USART0、LED 和 KEY。</p></div></div><div class="trace-item"><div><h3>硬件层</h3><p><span class="inline-code">HardWare/USART/USART.c</span> 配置 PA9、PA10 和 USART0。</p></div></div><div class="trace-item"><div><h3>标准外设库</h3><p><span class="inline-code">usart_baudrate_set()</span>、<span class="inline-code">gpio_mode_set()</span> 把参数翻译为寄存器读写。</p></div></div><div class="trace-item"><div><h3>芯片头文件</h3><p><span class="inline-code">USART0</span>、<span class="inline-code">GPIOA</span>、<span class="inline-code">REG32()</span> 把外设名称映射成内存地址。</p></div></div><div class="trace-item"><div><h3>寄存器和引脚</h3><p>最终改变 USART、GPIO、RCU 控制位，电气信号才会出现在引脚上。</p></div></div></div>
+        <div class="callout"><strong>固定阅读问题</strong>这个名字是地址宏、枚举、状态值、结构体还是函数？它最终操作哪个外设？字段代表地址、方向、数量、时序还是电气属性？</div>
+    </div></section>
+
+    <section id="names" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第二层：宏、枚举、状态值和函数</h2>
+        <div class="table-wrap"><table><thead><tr><th>类别</th><th>示例</th><th>底层含义</th></tr></thead><tbody><tr><td>外设地址宏</td><td><span class="inline-code">GPIOA</span>、<span class="inline-code">USART0</span>、<span class="inline-code">DMA1</span>、<span class="inline-code">TIMER6</span></td><td>外设寄存器块的起始地址，不是 C 结构体。</td></tr><tr><td>时钟选择编码</td><td><span class="inline-code">RCU_GPIOA</span>、<span class="inline-code">RCU_USART0</span></td><td>传给时钟函数的选择值。</td></tr><tr><td>配置枚举/宏</td><td><span class="inline-code">GPIO_MODE_AF</span>、<span class="inline-code">USART_WL_8BIT</span></td><td>把可读名称转换成寄存器位组合。</td></tr><tr><td>状态类型</td><td><span class="inline-code">RESET</span>、<span class="inline-code">SET</span>、<span class="inline-code">FlagStatus</span></td><td>表示 TBE、RBNE、TC 等硬件标志位状态。</td></tr><tr><td>库函数</td><td><span class="inline-code">usart_enable()</span>、<span class="inline-code">timer_init()</span></td><td>把寄存器写操作包装成可读接口。</td></tr></tbody></table></div>
+        <div class="code-container"><div class="code-header"><span>地址映射思想</span><button class="copy-btn" data-target="address-map">复制代码</button></div><pre><code id="address-map">#define GPIOA   (GPIO_BASE + 0x00000000U)
+#define USART0  (USART_BASE + 0x0000CC00U)
+#define USART_DATA(usartx) REG32((usartx) + 0x04U)
+#define REG32(addr) (*(volatile uint32_t *)(uint32_t)(addr))</code></pre></div>
+        <p><span class="inline-code">REG32()</span> 把数值地址解释成硬件寄存器访问，<span class="inline-code">volatile</span> 告诉编译器这个地址可能被硬件异步改变，不能把读写优化掉。</p>
+    </div></section>
+
+    <section id="structs" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第三层：参数结构体到底装的是什么</h2>
+        <p class="section-lead">结构体不是外设本身，而是一组等待被驱动函数消费的配置字段。</p>
+        <div class="code-container"><div class="code-header"><span>DMA · dma_single_data_parameter_struct</span><button class="copy-btn" data-target="dma-struct">复制代码</button></div><pre><code id="dma-struct">typedef struct
+{
+    uint32_t periph_addr;
+    uint32_t periph_inc;
+    uint32_t memory0_addr;
+    uint32_t memory_inc;
+    uint32_t periph_memory_width;
+    uint32_t circular_mode;
+    uint32_t direction;
+    uint32_t number;
+    uint32_t priority;
+} dma_single_data_parameter_struct;</code></pre></div>
+        <div class="table-wrap"><table><thead><tr><th>字段</th><th>含义</th><th>典型理解</th></tr></thead><tbody><tr><td><span class="inline-code">periph_addr</span></td><td>外设数据寄存器地址</td><td>USART0 数据寄存器</td></tr><tr><td><span class="inline-code">memory0_addr</span></td><td>RAM 缓冲区地址</td><td><span class="inline-code">dma_buf</span></td></tr><tr><td><span class="inline-code">periph_inc / memory_inc</span></td><td>地址是否递增</td><td>外设不变，内存递增</td></tr><tr><td><span class="inline-code">direction</span></td><td>数据流向</td><td><span class="inline-code">DMA_PERIPH_TO_MEMORY</span></td></tr><tr><td><span class="inline-code">number</span></td><td>传输元素个数</td><td>接收缓存容量</td></tr><tr><td><span class="inline-code">priority</span></td><td>通道优先级</td><td>按实时性选择</td></tr></tbody></table></div>
+        <div class="code-container"><div class="code-header"><span>Timer · timer_parameter_struct</span><button class="copy-btn" data-target="timer-struct">复制代码</button></div><pre><code id="timer-struct">typedef struct
+{
+    uint16_t prescaler;
+    uint16_t alignedmode;
+    uint16_t counterdirection;
+    uint16_t clockdivision;
+    uint32_t period;
+    uint8_t  repetitioncounter;
+} timer_parameter_struct;</code></pre></div>
+        <div class="grid grid-3"><article class="info-card"><h3>prescaler</h3><p>预分频，决定计数器多久加一。</p></article><article class="info-card"><h3>period</h3><p>自动重载值，决定什么时候产生更新事件。</p></article><article class="info-card"><h3>direction</h3><p>决定向上或向下计数，常用于 PWM、捕获和周期中断。</p></article></div>
+        <div class="code-container"><div class="code-header"><span>SPI 与 RTC 的结构体字段</span><button class="copy-btn" data-target="spi-rtc-struct">复制代码</button></div><pre><code id="spi-rtc-struct">typedef struct {
+    uint32_t device_mode;
+    uint32_t trans_mode;
+    uint32_t frame_size;
+    uint32_t nss;
+    uint32_t endian;
+    uint32_t clock_polarity_phase;
+    uint32_t prescale;
+} spi_parameter_struct;
+
+typedef struct
+{
+    uint8_t year;
+    uint8_t month;
+    uint8_t date;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+    uint16_t factor_asyn;
+    uint16_t factor_syn;
+    uint32_t display_format;
+} rtc_parameter_struct;</code></pre></div>
+        <div class="callout"><strong>不是每个外设都有参数结构体。</strong>当前 USART0 使用多个独立设置函数，GPIO 也使用 <span class="inline-code">gpio_mode_set()</span>；DMA、Timer、SPI、RTC 更常见地使用参数结构体，必须以当前芯片库为准。</div>
+    </div></section>
+
+    <section id="flow" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第四层：结构体如何最终写入寄存器</h2>
+        <div class="code-container"><div class="code-header"><span>DMA 参数结构体的标准使用顺序</span><button class="copy-btn" data-target="struct-flow">复制代码</button></div><pre><code id="struct-flow">dma_single_data_parameter_struct dma_init_struct;
+dma_single_data_para_struct_init(&amp;dma_init_struct);
+dma_init_struct.direction = DMA_PERIPH_TO_MEMORY;
+dma_init_struct.memory0_addr = (uint32_t)dma_buf;
+dma_init_struct.memory_inc = DMA_MEMORY_INCREASE_ENABLE;
+dma_init_struct.number = RX_BUF_SIZE;
+dma_single_data_mode_init(DMA1, DMA_CH5, &amp;dma_init_struct);</code></pre></div>
+        <div class="cause-chain"><div><strong>声明</strong>——创建 RAM 中的配置数据。</div><div><strong>默认初始化</strong>——给未明确字段填入安全默认值。</div><div><strong>修改字段</strong>——写入地址、方向、数量和宽度。</div><div><strong>传递地址</strong>——<span class="inline-code">&amp;dma_init_struct</span> 让库函数读取各字段。</div><div><strong>寄存器生效</strong>——<span class="inline-code">*_init()</span> 把字段拆成位域写进硬件。</div></div>
+        <div class="misconception"><strong>常见误解：结构体字段改了，外设就自动改变。</strong><p>结构体只是 RAM 中的普通数据，必须调用 <span class="inline-code">dma_single_data_mode_init()</span>、<span class="inline-code">timer_init()</span> 等函数后才会影响寄存器。</p></div>
+    </div></section>
+
+    <section id="debug" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">第五层：常见混淆与实验验收</h2>
+        <div class="table-wrap"><table><thead><tr><th>代码</th><th>正确理解</th><th>不要混淆</th></tr></thead><tbody><tr><td><span class="inline-code">GPIOA</span></td><td>GPIOA 寄存器块基地址</td><td>不是 GPIOA 的 C 结构体</td></tr><tr><td><span class="inline-code">GPIO_PIN_9</span></td><td>引脚位掩码</td><td>不是物理电压</td></tr><tr><td><span class="inline-code">RCU_GPIOA</span></td><td>时钟选择编码</td><td>不是 GPIOA 地址</td></tr><tr><td><span class="inline-code">dma_init_struct</span></td><td>RAM 中的配置集合</td><td>不是 DMA 控制器</td></tr><tr><td><span class="inline-code">RESET / SET</span></td><td>状态判断结果</td><td>不是复位/设置函数</td></tr></tbody></table></div>
+        <div class="debug-list"><div class="debug-item"><strong>结构体配置没有效果</strong><span>确认是否调用对应的 <span class="inline-code">*_init()</span> 函数；只修改 RAM 变量不会改变外设。</span></div><div class="debug-item"><strong>DMA 方向错误</strong><span>检查 <span class="inline-code">periph_addr</span>、<span class="inline-code">memory0_addr</span>、<span class="inline-code">direction</span> 和地址递增配置。</span></div><div class="debug-item"><strong>定时器周期不对</strong><span>检查输入时钟、<span class="inline-code">prescaler</span>、<span class="inline-code">period</span> 和 APB 定时器倍频。</span></div><div class="debug-item"><strong>串口乱码</strong><span>检查波特率、8N1、PA9/PA10 复用、TX/RX 交叉和共地。</span></div></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：读懂一段底层初始化</h3><ol><li>从当前 <span class="inline-code">USART0_Init()</span> 找出时钟、引脚、帧格式和使能配置。</li><li>在 <span class="inline-code">gd32f4xx_dma.h</span> 找到 DMA 结构体并标注地址、方向和数量。</li><li>在 <span class="inline-code">gd32f4xx_timer.h</span> 找到 Timer 结构体并解释 <span class="inline-code">prescaler</span> 与 <span class="inline-code">period</span>。</li><li>任选库函数跳到其 .c 实现，找到它写入的寄存器宏。</li></ol></div>
+        <div class="quiz"><h3>自测：为什么参数结构体要传地址？</h3><button class="quiz-option">A. 库函数需要读取多个字段并写入寄存器</button><button class="quiz-option">B. 传地址后结构体自动变成 DMA 硬件</button><button class="quiz-option">C. 所有 C 函数都只能接收指针</button><div class="quiz-answer">答案：A。结构体仍然只是 RAM 中的数据，传入地址是为了让驱动函数读取字段并完成寄存器初始化。</div></div>
+        <div class="callout success"><strong>本课完成标准</strong>能够区分地址宏、枚举、状态值、参数结构体和库函数，并能从初始化函数追踪到寄存器和硬件现象。</div>
+    </div></section>
+</main>
+<footer class="footer">嵌入式开发00 · GD32 底层扫盲 · 依据当前 GD32F4xx 标准外设库与 APP_V1 分层工程整理</footer>
+<script src="../../00_课程总览/HTML/assets/courseware.js"></script>
+</body>
+</html>

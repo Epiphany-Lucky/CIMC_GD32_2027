@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_STDPERIPH_DRIVER,GD32F470</Define>
               <Undefine></Undefine>
-              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
+              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\HardWare\USART;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -414,6 +414,11 @@
               <FileType>1</FileType>
               <FilePath>..\HardWare\KEY\KEY.c</FilePath>
             </File>
+            <File>
+              <FileName>USART.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\USART\USART.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -436,6 +441,11 @@
               <FileName>APP_LED.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Function\APP_LED.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_UART.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_UART.c</FilePath>
             </File>
           </Files>
         </Group>

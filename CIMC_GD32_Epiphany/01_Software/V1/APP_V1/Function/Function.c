@@ -1,6 +1,6 @@
 #include "Function.h"
-#include "APP_KEY.h"
-#include "APP_LED.h"
+
+#include "USART.h"
 
 uint8_t task_num;
 
@@ -14,15 +14,17 @@ typedef struct
 static TASK_T Scheduler_Task[] =
     {
         {APP_Key_Task, 10U, 0U},
-        {APP_LED_Task, 500U, 0U}};
+        {APP_LED_Task, 500U, 0U},
+        {Uart_Task, 1000, 0}};
 
 void System_Init(void)
 {
-    systick_config(); // 时钟配置
+    systick_config(); // 系统时钟配置
 
-    LED_Init(); // LED 初始化
-    Key_Init(); // KEY 初始化
-    APP_Key_Init(); // APP KEY 初始化
+    USART0_Init(USART0_BAUDRATE_DEFAULT); // USART0 初始化
+    LED_Init();                           // LED 初始化
+    Key_Init();                           // KEY 初始化
+    APP_Key_Init();                       // APP KEY 初始化
 
     task_num = sizeof(Scheduler_Task) / sizeof(TASK_T);
 }

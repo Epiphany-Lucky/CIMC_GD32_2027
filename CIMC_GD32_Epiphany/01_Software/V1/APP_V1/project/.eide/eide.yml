@@ -18,6 +18,7 @@ virtualFolder:
       files:
         - path: ../HardWare/LED/LED.c
         - path: ../HardWare/KEY/KEY.c
+        - path: ../HardWare/USART/USART.c
       folders: []
     - name: Protocol
       files: []
@@ -27,6 +28,7 @@ virtualFolder:
         - path: ../Function/Function.c
         - path: ../Function/APP_KEY.c
         - path: ../Function/APP_LED.c
+        - path: ../Function/APP_UART.c
       folders: []
     - name: HeaderFiles
       files:
@@ -103,6 +105,7 @@ targets:
         - .cmsis/include
         - RTE/_Epiphany_GD32_CIMC
         - ../HardWare/KEY
+        - ../HardWare/USART
       libList: []
     excludeList: []
     settings:
@@ -222,4 +225,14 @@ targets:
         otherCmds: ""
         proType: 1
         speed: 8000
-    uploader: JLink
+      STLink:
+        address: "0x8000000"
+        bin: ""
+        elFile: None
+        optionBytes: .eide/epiphany_gd32_cimc.st.option.bytes.ini
+        otherCmds: ""
+        proType: SWD
+        resetMode: default
+        runAfterProgram: true
+        speed: 4000
+    uploader: STLink

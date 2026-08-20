@@ -3,10 +3,10 @@
 int main(void)
 {
 
-    System_Init(); // ÏµÍ³³õÊ¼»¯
+    System_Init(); // ç³»ç»Ÿåˆå§‹åŒ–
 
     while (1)
     {
-        UsrFunction(); // Ö´ĞĞÓÃ»§º¯Êı
+        UsrFunction(); // æ‰§è¡Œç”¨æˆ·å‡½æ•°
     }
 }

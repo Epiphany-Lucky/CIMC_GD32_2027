@@ -15,7 +15,7 @@
     <p class="subtitle">帧格式、寄存器标志、DMA、空闲中断、RS485 方向与缓冲区</p>
     <div class="course-meta"><span class="pill">USART0 PA9 / PA10</span><span class="pill">USART1 RS485</span><span class="pill">DMA1 / DMA0</span><span class="pill">T3.5</span></div>
 </div></header>
-<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#frame">串行帧</a></li><li><a href="#hardware">硬件与寄存器</a></li><li><a href="#receive">接收路径</a></li><li><a href="#dma">DMA+空闲</a></li><li><a href="#rs485">RS485</a></li><li><a href="#app">应用层</a></li><li><a href="#protocol">协议入口</a></li><li><a href="#buffer">缓冲与协议</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#frame">串行帧</a></li><li><a href="#hardware">硬件与寄存器</a></li><li><a href="#current-init">当前工程初始化</a></li><li><a href="#receive">接收路径</a></li><li><a href="#dma">DMA+空闲</a></li><li><a href="#rs485">RS485</a></li><li><a href="#app">应用层</a></li><li><a href="#protocol">协议入口</a></li><li><a href="#buffer">缓冲与协议</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
 <main>
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">主线第 03 课 · 从字节流进入协议</p>
@@ -68,6 +68,55 @@ void RS485_SendBytes(const uint8_t *data, uint16_t length);
 int  RS485_Printf(const char *format, ...);
 uint16_t USART0_ReadFrame(uint8_t *out_buf, uint16_t max_len);</code></pre></div>
         <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="clock">时钟与复用</button><button class="tab-btn" data-tab="flags">状态标志</button><button class="tab-btn" data-tab="error">错误边界</button></div><div id="clock" class="tab-content active"><p>初始化不仅要设置波特率，还要开启 GPIO/USART/DMA 时钟、设置复用功能、配置数据格式和 NVIC 中断。任何一层缺失，都会表现为“串口没反应”。</p></div><div id="flags" class="tab-content"><p>接收数据寄存器非空、发送数据寄存器空、发送完成、线路空闲等状态都可能影响驱动分支。空闲中断不是收到“换行符”，而是线路在一个字符时间内没有新数据。</p></div><div id="error" class="tab-content"><p>还需要处理帧错误、噪声、溢出和奇偶校验错误。错误标志不清除时，可能导致中断反复进入或接收状态失步。</p></div></div>
+    </div></section>
+
+    <section id="current-init" class="section" data-reveal><div class="section-card">
+        <h2 class="section-title">当前工程实现：USART0 初始化函数</h2>
+        <p class="section-lead">下面的代码与当前 APP_V1 工程 <span class="inline-code">HardWare/USART/USART.c</span> 一致。本阶段只完成 GPIO 复用和 USART0 外设初始化，不启用 DMA、USART0 中断或接收缓存。</p>
+        <div class="callout success"><strong>当前配置口径</strong>USART0 使用 PA9 发送、PA10 接收，复用功能 AF7；系统初始化调用 <span class="inline-code">USART0_Init(USART0_BAUDRATE_DEFAULT)</span>，默认波特率为 115200，串口格式为 8N1。</div>
+        <div class="code-container"><div class="code-header"><span>HardWare/USART/USART.h · 引脚和默认参数</span><button class="copy-btn" data-target="current-usart-header">复制代码</button></div><pre><code id="current-usart-header">#define USART0_BAUDRATE_DEFAULT 115200U
+
+#define USART0_GPIO_PORT GPIOA
+#define USART0_GPIO_AF   GPIO_AF_7
+#define USART0_TX_PIN    GPIO_PIN_9
+#define USART0_RX_PIN    GPIO_PIN_10
+#define USART0_GPIO_PINS (USART0_TX_PIN | USART0_RX_PIN)
+
+void USART0_Init(uint32_t baudrate);</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>HardWare/USART/USART.c · 当前实际初始化函数</span><button class="copy-btn" data-target="current-usart-init">复制代码</button></div><pre><code id="current-usart-init">void USART0_Init(uint32_t baudrate)
+{
+    /* Enable GPIOA and USART0 clocks. */
+    rcu_periph_clock_enable(RCU_GPIOA);
+    rcu_periph_clock_enable(RCU_USART0);
+
+    /* PA9: USART0_TX, PA10: USART0_RX, both use AF7. */
+    gpio_af_set(USART0_GPIO_PORT, USART0_GPIO_AF, USART0_GPIO_PINS);
+    gpio_mode_set(USART0_GPIO_PORT,
+                  GPIO_MODE_AF,
+                  GPIO_PUPD_PULLUP,
+                  USART0_GPIO_PINS);
+    gpio_output_options_set(USART0_GPIO_PORT,
+                            GPIO_OTYPE_PP,
+                            GPIO_OSPEED_50MHZ,
+                            USART0_GPIO_PINS);
+
+    /* USART0: 8 data bits, no parity, 1 stop bit, no hardware flow control. */
+    usart_deinit(USART0);
+    usart_baudrate_set(USART0, baudrate);
+    usart_word_length_set(USART0, USART_WL_8BIT);
+    usart_stop_bit_set(USART0, USART_STB_1BIT);
+    usart_parity_config(USART0, USART_PM_NONE);
+    usart_hardware_flow_rts_config(USART0, USART_RTS_DISABLE);
+    usart_hardware_flow_cts_config(USART0, USART_CTS_DISABLE);
+    usart_receive_config(USART0, USART_RECEIVE_ENABLE);
+    usart_transmit_config(USART0, USART_TRANSMIT_ENABLE);
+    usart_enable(USART0);
+}</code></pre></div>
+        <h3>初始化代码的“结构”怎么理解？</h3>
+        <p>当前工程没有定义一个自建的 <span class="inline-code">USART_InitStruct</span>，而是使用 GD32 标准外设库的函数式配置方式。也就是说，代码的结构不是“填充一个 C 结构体再提交”，而是按硬件依赖顺序分成四个配置块：</p>
+        <div class="table-wrap"><table><thead><tr><th>配置块</th><th>对应代码</th><th>作用</th></tr></thead><tbody><tr><td>资源与引脚</td><td><span class="inline-code">GPIOA / PA9 / PA10 / AF7</span></td><td>打开 GPIOA 和 USART0 时钟，把 PA9、PA10 切换到 USART0 复用功能。</td></tr><tr><td>GPIO 电气属性</td><td><span class="inline-code">GPIO_PUPD_PULLUP</span>、<span class="inline-code">GPIO_OTYPE_PP</span>、<span class="inline-code">GPIO_OSPEED_50MHZ</span></td><td>设置引脚上下拉、输出类型和速度；TX/RX 共用同一组复用引脚配置。</td></tr><tr><td>串口帧格式</td><td><span class="inline-code">baudrate</span>、<span class="inline-code">USART_WL_8BIT</span>、<span class="inline-code">USART_PM_NONE</span>、<span class="inline-code">USART_STB_1BIT</span></td><td>双方必须使用相同的波特率、数据位、校验位和停止位，本工程为 115200、8N1。</td></tr><tr><td>数据通道开关</td><td><span class="inline-code">usart_receive_config()</span>、<span class="inline-code">usart_transmit_config()</span>、<span class="inline-code">usart_enable()</span></td><td>打开接收、发送和 USART0 总体使能；本阶段不打开 DMA 或中断。</td></tr></tbody></table></div>
+        <div class="grid grid-3"><article class="info-card"><h3>为什么先开时钟？</h3><p>外设寄存器只有在对应 RCU 时钟开启后才可正常配置。<span class="inline-code">RCU_GPIOA</span> 服务 GPIOA，<span class="inline-code">RCU_USART0</span> 服务 USART0。</p></article><article class="info-card"><h3>为什么先复位？</h3><p><span class="inline-code">usart_deinit()</span> 把 USART0 恢复到已知初始状态，避免上一次配置残留影响本次波特率和帧格式。</p></article><article class="info-card"><h3>为什么没有结构体？</h3><p>GD32F4xx USART 库把波特率、停止位、校验等拆成独立设置函数；后续 DMA 阶段才会出现 <span class="inline-code">dma_single_data_parameter_struct</span>。</p></article></div>
+        <div class="callout warning"><strong>阶段边界</strong>本节只解释当前初始化函数。后面的 DMA、空闲中断、RS485 方向控制和协议缓冲区属于后续阶段，不能反向添加到本轮 USART0 初始化代码中。</div>
     </div></section>
 
     <section id="receive" class="section" data-reveal><div class="section-card">
