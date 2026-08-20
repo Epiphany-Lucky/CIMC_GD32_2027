@@ -447,6 +447,11 @@
               <FileType>1</FileType>
               <FilePath>..\Function\APP_UART.c</FilePath>
             </File>
+            <File>
+              <FileName>APP_RS485.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_RS485.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

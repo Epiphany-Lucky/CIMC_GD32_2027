@@ -29,6 +29,11 @@ virtualFolder:
         - path: ../Function/APP_KEY.c
         - path: ../Function/APP_LED.c
         - path: ../Function/APP_UART.c
+        - path: ../Function/APP_RS485.c
+        - path: ../Function/APP_ADC.c
+        - path: ../Function/APP_DAC.c
+        - path: ../Function/APP_FLASH.c
+        - path: ../Function/APP_OLED.c
       folders: []
     - name: HeaderFiles
       files:

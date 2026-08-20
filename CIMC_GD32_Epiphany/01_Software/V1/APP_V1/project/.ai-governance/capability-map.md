@@ -27,6 +27,7 @@
 | 结构体 Key APP 事件状态机 | `../Function/APP_KEY.c`、`../Function/APP_KEY.h` | 需要在不使用 ebtn 的情况下实现消抖、单击、双击、长按、组合键，或切换到连续采样消抖模式时 | 不在 APP_KEY 中直接控制 LED 或其他外设；业务层通过 `APP_Key_GetEvent()` 取事件 | 2026-08-19 |
 | USART0 硬件初始化与轮询收发 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h` | 使用 GPIOA PA9/PA10、AF7，以 8N1、无硬件流控方式启用 USART0，并需要字节/字符串轮询发送或非阻塞轮询接收时 | 不在本模块实现 DMA、串口中断、收发缓存、协议解析或 APP 用户逻辑 | 2026-08-19 |
 | USART0 TX DMA 与 APP 发送包装 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h`、`../Function/APP_UART.c`、`../Function/APP_UART.h` | 需要使用 DMA1 CH7 / `DMA_SUBPERI4` 将内存中的 8 位数据发送到 USART0，并在 APP 层启动发送、查询忙状态或等待发送完成时 | 不用于 DMA 接收、USART 空闲中断、DMA 完成中断、环形队列或协议解析 | 2026-08-20 |
+| USART1 TX DMA 与 RS485 APP 发送包装 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h`、`../Function/APP_RS485.c`、`../Function/APP_RS485.h` | 需要使用 DMA0 CH6 / `DMA_SUBPERI4` 通过 USART1 PA2 发送 RS485 数据，并由硬件层自动控制 PA1 DE 在发送与接收之间切换时 | 不用于 USART1 RX DMA、空闲中断、T3.5 定时、环形队列或协议解析；APP 层不直接操作 PA1 | 2026-08-20 |
 
 ## 三、后端 Service / Mapper
 

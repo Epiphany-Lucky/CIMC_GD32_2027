@@ -4,7 +4,12 @@
 #define USART0_TX_DMA_CHANNEL     DMA_CH7
 #define USART0_TX_DMA_SUBPERI     DMA_SUBPERI4
 
+#define USART1_TX_DMA             DMA0
+#define USART1_TX_DMA_CHANNEL     DMA_CH6
+#define USART1_TX_DMA_SUBPERI     DMA_SUBPERI4
+
 static volatile uint8_t s_usart0_dma_tx_busy;
+static volatile uint8_t s_usart1_dma_tx_busy;
 
 static void usart0_dma_clear_flags(void)
 {
@@ -53,6 +58,55 @@ static void usart0_dma_tx_init(void)
     s_usart0_dma_tx_busy = 0U;
 }
 
+static void usart1_dma_clear_flags(void)
+{
+    dma_flag_clear(USART1_TX_DMA, USART1_TX_DMA_CHANNEL, DMA_FLAG_FEE);
+    dma_flag_clear(USART1_TX_DMA, USART1_TX_DMA_CHANNEL, DMA_FLAG_SDE);
+    dma_flag_clear(USART1_TX_DMA, USART1_TX_DMA_CHANNEL, DMA_FLAG_TAE);
+    dma_flag_clear(USART1_TX_DMA, USART1_TX_DMA_CHANNEL, DMA_FLAG_HTF);
+    dma_flag_clear(USART1_TX_DMA, USART1_TX_DMA_CHANNEL, DMA_FLAG_FTF);
+}
+
+static void usart1_dma_tx_finish(void)
+{
+    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_DISABLE);
+    dma_channel_disable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+    usart1_dma_clear_flags();
+    RS485_DE_SetReceive();
+    s_usart1_dma_tx_busy = 0U;
+}
+
+static void usart1_dma_tx_init(void)
+{
+    dma_single_data_parameter_struct dma_init_struct;
+
+    rcu_periph_clock_enable(RCU_DMA0);
+
+    dma_deinit(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+    dma_single_data_para_struct_init(&dma_init_struct);
+    dma_init_struct.direction = DMA_MEMORY_TO_PERIPH;
+    dma_init_struct.memory0_addr = 0U;
+    dma_init_struct.memory_inc = DMA_MEMORY_INCREASE_ENABLE;
+    dma_init_struct.number = 0U;
+    dma_init_struct.periph_addr = (uint32_t)&USART_DATA(USART1);
+    dma_init_struct.periph_inc = DMA_PERIPH_INCREASE_DISABLE;
+    dma_init_struct.periph_memory_width = DMA_PERIPH_WIDTH_8BIT;
+    dma_init_struct.circular_mode = DMA_CIRCULAR_MODE_DISABLE;
+    dma_init_struct.priority = DMA_PRIORITY_HIGH;
+    dma_single_data_mode_init(USART1_TX_DMA,
+                              USART1_TX_DMA_CHANNEL,
+                              &dma_init_struct);
+    dma_channel_subperipheral_select(USART1_TX_DMA,
+                                     USART1_TX_DMA_CHANNEL,
+                                     USART1_TX_DMA_SUBPERI);
+    dma_circulation_disable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_DISABLE);
+    dma_channel_disable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+    usart1_dma_clear_flags();
+    RS485_DE_SetReceive();
+    s_usart1_dma_tx_busy = 0U;
+}
+
 void USART0_Init(uint32_t baudrate)
 {
     /* Enable GPIOA and USART0 clocks. */
@@ -83,6 +137,59 @@ void USART0_Init(uint32_t baudrate)
     usart_enable(USART0);
 
     usart0_dma_tx_init();
+}
+
+void RS485_DE_SetTransmit(void)
+{
+    gpio_bit_set(RS485_DE_PORT, RS485_DE_PIN);
+}
+
+void RS485_DE_SetReceive(void)
+{
+    gpio_bit_reset(RS485_DE_PORT, RS485_DE_PIN);
+}
+
+void USART1_Init(void)
+{
+    /* 开启 GPIOA 和 USART1 外设时钟。 */
+    rcu_periph_clock_enable(RCU_GPIOA);
+    rcu_periph_clock_enable(RCU_USART1);
+
+    /* PA1 作为 RS485 方向控制，低电平表示接收状态。 */
+    gpio_mode_set(RS485_DE_PORT,
+                  GPIO_MODE_OUTPUT,
+                  GPIO_PUPD_NONE,
+                  RS485_DE_PIN);
+    gpio_output_options_set(RS485_DE_PORT,
+                            GPIO_OTYPE_PP,
+                            GPIO_OSPEED_50MHZ,
+                            RS485_DE_PIN);
+    RS485_DE_SetReceive();
+
+    /* PA2 作为 USART1_TX，PA3 作为 USART1_RX，均使用 AF7 复用功能。 */
+    gpio_af_set(USART1_GPIO_PORT, USART1_GPIO_AF, USART1_GPIO_PINS);
+    gpio_mode_set(USART1_GPIO_PORT,
+                  GPIO_MODE_AF,
+                  GPIO_PUPD_PULLUP,
+                  USART1_GPIO_PINS);
+    gpio_output_options_set(USART1_GPIO_PORT,
+                            GPIO_OTYPE_PP,
+                            GPIO_OSPEED_50MHZ,
+                            USART1_GPIO_PINS);
+
+    /* USART1 配置为 8 位数据、无校验、1 位停止位，并关闭硬件流控。 */
+    usart_deinit(USART1);
+    usart_baudrate_set(USART1, USART1_BAUDRATE_DEFAULT);
+    usart_word_length_set(USART1, USART_WL_8BIT);
+    usart_stop_bit_set(USART1, USART_STB_1BIT);
+    usart_parity_config(USART1, USART_PM_NONE);
+    usart_hardware_flow_rts_config(USART1, USART_RTS_DISABLE);
+    usart_hardware_flow_cts_config(USART1, USART_CTS_DISABLE);
+    usart_receive_config(USART1, USART_RECEIVE_ENABLE);
+    usart_transmit_config(USART1, USART_TRANSMIT_ENABLE);
+    usart_enable(USART1);
+
+    usart1_dma_tx_init();
 }
 
 void USART0_SendByte(uint8_t data)
@@ -195,6 +302,82 @@ uint8_t USART0_DMA_IsBusy(void)
 void USART0_DMA_Wait(void)
 {
     while (USART0_DMA_IsBusy() != 0U)
+    {
+    }
+}
+
+uint8_t USART1_DMA_Send(const uint8_t *data, uint16_t length)
+{
+    if ((data == 0) || (length == 0U))
+    {
+        return 0U;
+    }
+
+    if (USART1_DMA_IsBusy() != 0U)
+    {
+        return 0U;
+    }
+
+    dma_channel_disable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_DISABLE);
+    usart1_dma_clear_flags();
+    dma_memory_address_config(USART1_TX_DMA,
+                              USART1_TX_DMA_CHANNEL,
+                              DMA_MEMORY_0,
+                              (uint32_t)data);
+    dma_transfer_number_config(USART1_TX_DMA,
+                               USART1_TX_DMA_CHANNEL,
+                               length);
+
+    usart_flag_clear(USART1, USART_FLAG_TC);
+    RS485_DE_SetTransmit();
+    s_usart1_dma_tx_busy = 1U;
+    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_ENABLE);
+    dma_channel_enable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);
+
+    return 1U;
+}
+
+uint8_t USART1_DMA_IsBusy(void)
+{
+    if (s_usart1_dma_tx_busy == 0U)
+    {
+        return 0U;
+    }
+
+    if ((dma_flag_get(USART1_TX_DMA,
+                      USART1_TX_DMA_CHANNEL,
+                      DMA_FLAG_FEE) != RESET) ||
+        (dma_flag_get(USART1_TX_DMA,
+                      USART1_TX_DMA_CHANNEL,
+                      DMA_FLAG_SDE) != RESET) ||
+        (dma_flag_get(USART1_TX_DMA,
+                      USART1_TX_DMA_CHANNEL,
+                      DMA_FLAG_TAE) != RESET))
+    {
+        usart1_dma_tx_finish();
+        return 0U;
+    }
+
+    if (dma_flag_get(USART1_TX_DMA,
+                     USART1_TX_DMA_CHANNEL,
+                     DMA_FLAG_FTF) == RESET)
+    {
+        return 1U;
+    }
+
+    if (usart_flag_get(USART1, USART_FLAG_TC) == RESET)
+    {
+        return 1U;
+    }
+
+    usart1_dma_tx_finish();
+    return 0U;
+}
+
+void USART1_DMA_Wait(void)
+{
+    while (USART1_DMA_IsBusy() != 0U)
     {
     }
 }

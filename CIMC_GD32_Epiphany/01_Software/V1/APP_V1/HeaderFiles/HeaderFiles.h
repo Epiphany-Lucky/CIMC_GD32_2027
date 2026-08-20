@@ -20,6 +20,7 @@
 #include "APP_KEY.h"
 #include "APP_LED.h"
 #include "APP_UART.h"
+#include "APP_RS485.h"
 
 #endif
 
