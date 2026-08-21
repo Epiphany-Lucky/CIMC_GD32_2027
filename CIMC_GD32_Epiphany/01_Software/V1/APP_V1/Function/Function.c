@@ -28,6 +28,7 @@ void System_Init(void)
     APP_Key_Init();                       // APP KEY 初始化
     ADC_Init();                           // 板载 PC0 ADC + PA4/PC1 DAC 回读、DMA 和 TIMER3 初始化
     DAC_PA4_Init();                       // PA4 DAC 初始化
+    APP_OLED_Init();                      // OLED 应用初始化与启动画面
 
     task_num = sizeof(Scheduler_Task) / sizeof(TASK_T);
 }

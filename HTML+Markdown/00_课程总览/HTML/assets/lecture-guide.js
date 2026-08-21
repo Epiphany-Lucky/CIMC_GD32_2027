@@ -533,25 +533,33 @@
                 "能用逻辑分析仪或状态码定位无 ACK、花屏和刷新过慢问题。"
             ],
             layers: [
-                { name: "I²C 物理层", talk: "SDA、SCL 都是开漏/开集电极方式，需要上拉；总线空闲为高电平，起始和停止由 SDA 在 SCL 高电平期间变化定义。", code: ["SCL/SDA idle = HIGH", "START: SDA high → low while SCL high", "STOP: SDA low → high while SCL high", "每 8 位后有 ACK/NACK"], check: "为什么 I²C 线路通常不能像普通推挽 GPIO 那样直接输出高电平？" },
+                { name: "开漏与释放", talk: "开漏输出只有主动拉低和释放两种动作；释放不是主动输出高，而是关闭下拉管，由外部上拉电阻把总线恢复为高。MCU 与 OLED 形成线与关系：任意一方拉低，SDA 就是低；双方释放，SDA 才是高。发送完 8 位后，主机必须释放 SDA，才能把 ACK 的控制权交给 OLED。", code: ["gpio_output_options_set(..., GPIO_OTYPE_OD, ...)", "输出 0 → NMOS 导通 → 总线低", "输出 1/高阻 → 释放下拉 → 上拉恢复高", "ACK 前：gpio_mode_set(SDA, GPIO_MODE_INPUT, ...)", "主机释放 SDA → OLED 拉低 ACK"], check: "为什么 ACK 阶段主机不能继续把 SDA 推挽输出为高电平？" },
+                { name: "I²C 物理层", talk: "SDA、SCL 都是开漏/开集电极方式，需要上拉；总线空闲为高电平，起始和停止由 SDA 在 SCL 高电平期间变化定义。读时序图时，要先看 SCL 的采样窗口，再看 SDA 是否在低电平期间准备、在高电平期间保持。", code: ["SCL/SDA idle = HIGH", "START: SDA high → low while SCL high", "D7...D0：SDA 在 SCL 低期间改变", "ACK：第 9 个时钟由从机拉低", "STOP: SDA low → high while SCL high"], check: "数据位为什么要求 SDA 在 SCL 高电平期间保持稳定？" },
                 { name: "地址与控制字节", talk: "设备地址、读写位和控制字节共同决定 OLED 如何解释后续数据。地址错一位，整屏可能没有任何响应。", code: ["START → slave address + W → ACK", "control byte: command/data", "payload bytes → ACK", "STOP"], check: "命令和数据为什么必须通过控制字节区分？" },
-                { name: "驱动层", talk: "OLED 驱动负责初始化序列、设置页地址/列地址、写命令、写数据和刷新显存。它不应该决定业务页面显示什么。", code: ["OLED_Init();", "OLED_WriteCommand(cmd);", "OLED_WriteData(buffer, length);", "OLED_SetCursor(page, column);"], check: "如果只写显存不发地址设置，数据可能落到哪里？" },
-                { name: "APP 显示层", talk: "APP_OLED 或显示任务负责把按键事件、串口状态、ADC 电压、RTC 时间转换成页面内容，并控制刷新频率。", code: ["APP_OLED_Task();", "OLED_ShowString(0, 0, 'ADC: 1.65 V');", "OLED_ShowString(0, 2, 'RS485: READY');", "不要在每个 1 ms tick 都全屏刷新"], check: "为什么显示刷新需要节流？" }
+                { name: "驱动层", talk: "当前 OLED 硬件层负责初始化序列、设置页地址/列地址、写命令、写数据和刷新显存。它不应该决定业务页面显示什么。", code: ["OLED_Init();", "OLED_WR_Byte(command, OLED_CMD);", "OLED_WR_Byte(data, OLED_DATA);", "OLED_Refresh();"], check: "如果只写显存不发地址设置，数据可能落到哪里？" },
+                { name: "APP 显示层", talk: "当前 APP_OLED 负责把“第几行显示什么”转换成稳定接口，并由应用决定什么时候刷新；本次不擅自加入 OLED 调度任务。", code: ["APP_OLED_Init();", "APP_OLED_ShowLine16(0U, \"GD32 CIMC\");", "APP_OLED_ShowLine16(1U, \"OLED READY\");", "APP_OLED_Refresh();"], check: "为什么显示刷新需要节流？" }
             ],
             demo: [
                 "先只扫描 I²C 地址，确认 OLED 有 ACK，再运行初始化命令。",
+                "用开漏示意图解释“拉低”和“释放”的区别，再逐段读完整时序图：空闲、START、D7～D0、ACK、STOP。",
+                "抓取 ACK 波形，确认第 8 位结束后 SDA 由主机释放、由 OLED 在第 9 个时钟拉低。",
                 "显示固定测试图案、全屏点亮和清屏，确认显存地址没有错位。",
                 "显示 PC0 电压、KEY 事件和 USART 状态，验证 OLED 只是消费 APP 数据。",
                 "降低刷新频率，观察总线占用和主循环响应的变化。"
             ],
             troubleshooting: [
                 { symptom: "总线无 ACK", cause: "供电、上拉、地址、SDA/SCL 交换或电平不匹配。", check: "先测空闲电平，再扫描地址，最后抓完整起始波形。" },
+                { symptom: "ACK 一直为高", cause: "主机没有释放 SDA，或 SDA 被配置成推挽输出并持续推高。", check: "观察第 8 位结束到第 9 个时钟之间的引脚模式和 SDA 波形。" },
+                { symptom: "释放后 SDA 仍为低", cause: "上拉电阻缺失、阻值不合适，或总线上的某个设备仍在主动拉低。", check: "断开从设备逐段测空闲电平，确认释放后 SDA/SCL 能恢复为高。" },
+                { symptom: "时序看起来像乱码", cause: "SDA 在 SCL 高电平期间改变，或采样点与数据建立时间不匹配。", check: "按图检查每一位：低电平准备数据，高电平保持数据；只允许 START/STOP 在高电平改变。" },
                 { symptom: "屏幕亮但内容错位", cause: "页地址、列地址、分辨率或字模排列不一致。", check: "先显示固定单点和边界线，再检查字符绘制。" },
                 { symptom: "刷新时其他任务变慢", cause: "全屏刷新数据量大且采用阻塞 I²C。", check: "采用局部刷新、脏矩形或低频显示任务。" },
                 { symptom: "乱码/花屏", cause: "命令和数据控制字节错误、字模编码不匹配或缓存并发修改。", check: "固定缓存内容抓包，逐个验证控制字节和发送长度。" }
             ],
             questions: [
                 "I²C 的 ACK 是谁产生的？",
+                "请在时序图上指出：主机何时释放 SDA、OLED 何时拉低 ACK，以及 SDA 的有效采样点。",
+                "如果 SDA 配成推挽输出，为什么可能出现 ACK 失败甚至电气冲突？",
                 "OLED 驱动和显示业务为什么要分开？",
                 "作业：设计一个显示页面，把按键、ADC、UART 三种状态放在不同区域，并标出刷新周期。"
             ],

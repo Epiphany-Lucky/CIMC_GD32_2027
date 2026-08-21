@@ -21,6 +21,7 @@ virtualFolder:
         - path: ../HardWare/USART/USART.c
         - path: ../HardWare/ADC/ADC.c
         - path: ../HardWare/DAC/DAC.c
+        - path: ../HardWare/OLED/OLED.c
       folders: []
     - name: Protocol
       files: []
@@ -115,6 +116,7 @@ targets:
         - ../HardWare/USART
         - ../HardWare/ADC
         - ../HardWare/DAC
+        - ../HardWare/OLED
       libList: []
     excludeList: []
     settings:

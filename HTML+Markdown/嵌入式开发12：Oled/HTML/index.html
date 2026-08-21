@@ -6,6 +6,27 @@
     <meta name="theme-color" content="#007AFF">
     <title>嵌入式开发12：Oled</title>
     <link rel="stylesheet" href="../../00_课程总览/HTML/assets/courseware.css">
+    <style>
+        .oled-figure { margin: 24px 0; }
+        .oled-figure svg { display: block; width: 100%; height: auto; overflow: visible; }
+        .oled-figure figcaption { margin-top: 10px; color: var(--muted-color); font-size: .88rem; line-height: 1.7; }
+        .oled-svg-label { fill: var(--text-color); font-size: 14px; font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+        .oled-svg-small { fill: var(--muted-color); font-size: 12px; font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+        .oled-svg-rail { fill: none; stroke: var(--text-color); stroke-width: 2; }
+        .oled-svg-pull { fill: none; stroke: var(--primary-color); stroke-width: 2.5; }
+        .oled-svg-low { fill: none; stroke: var(--danger-color); stroke-width: 2.8; }
+        .oled-svg-data { fill: none; stroke: var(--primary-deep); stroke-width: 2.8; }
+        .oled-svg-high { fill: none; stroke: var(--success-color); stroke-width: 2.8; }
+        .oled-svg-guide { fill: none; stroke: var(--border-color); stroke-width: 1.2; stroke-dasharray: 5 5; }
+        .oled-svg-node { fill: var(--card-color); stroke: var(--primary-color); stroke-width: 2; }
+        .oled-svg-active { fill: var(--danger-color); opacity: .12; stroke: var(--danger-color); stroke-width: 1.5; }
+        .oled-svg-release { fill: var(--success-color); opacity: .12; stroke: var(--success-color); stroke-width: 1.5; stroke-dasharray: 5 4; }
+        .oled-svg-sample { fill: var(--warning-color); stroke: var(--card-color); stroke-width: 1.5; }
+        @media (max-width: 640px) {
+            .oled-svg-label { font-size: 11px; }
+            .oled-svg-small { font-size: 10px; }
+        }
+    </style>
 </head>
 <body class="course-page" data-course="12" data-lecture-id="oled">
 <div class="progress-bar"></div>
@@ -20,7 +41,7 @@
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">主线第 06 课 · 总线与显示</p>
         <h2>OLED 显示不是调用一个字符串函数，而是把像素写入 MCU 缓存，再按 I²C 时序送进 SSD1306 的 GDDRAM。</h2>
-        <p>本课参考 <span class="inline-code">081501/APP/Driver/OLED/OLED.h</span>、<span class="inline-code">OLED.c</span> 和 <span class="inline-code">OLEDfont.h</span>。保留 <span class="inline-code">I2C_Start()</span>、<span class="inline-code">I2C_Stop()</span>、<span class="inline-code">I2C_WaitAck()</span>、<span class="inline-code">OLED_WR_Byte()</span>、<span class="inline-code">OLED_Refresh()</span>、<span class="inline-code">OLED_GRAM</span> 和 <span class="inline-code">oled_printf()</span>。</p>
+        <p>本课参考 <span class="inline-code">081501/APP/Driver/OLED/OLED.h</span>、<span class="inline-code">OLED.c</span> 和 <span class="inline-code">OLEDfont.h</span>。当前工程由 <span class="inline-code">HardWare/OLED</span> 提供底层接口，再由 <span class="inline-code">Function/APP_OLED.c</span> 提供 <span class="inline-code">APP_OLED_Init()</span>、<span class="inline-code">APP_OLED_ShowLine8()</span>、<span class="inline-code">APP_OLED_ShowLine16()</span>、<span class="inline-code">APP_OLED_ShowNumber()</span> 和 <span class="inline-code">APP_OLED_Refresh()</span> 等应用封装。</p>
     </div></section>
 
     <section id="from-zero" class="section" data-reveal><div class="section-card">
@@ -33,8 +54,8 @@
         <div class="cause-chain"><div><strong>START</strong>——SCL 保持高时，SDA 从高变低；从机知道一次传输开始。</div><div><strong>8 个数据位</strong>——SCL 每产生一个有效时钟，SDA 上传输一位，数据在时钟高电平期间保持稳定。</div><div><strong>ACK</strong>——发送完 8 位，发送方释放 SDA，从机在第 9 个时钟拉低表示“我收到了”。</div><div><strong>STOP</strong>——SCL 保持高时，SDA 从低变高；从机知道本次传输结束。</div></div>
         <h3>3. 为什么一块 128×32 屏幕要按页组织</h3>
         <p>参考工程把屏幕抽象为 128 列、4 页，每页 8 个垂直像素，因此总像素数是 128 × 32。<span class="inline-code">OLED_GRAM[144][4]</span> 的二维数组可以理解为“第几列”和“第几页”的格子；每个字节的 8 个 bit 分别对应这一页中的 8 个纵向像素。<span class="inline-code">OLED_Refresh()</span> 逐页设置页地址，再逐列发送 128 个字节，把 MCU 的画布同步到 SSD1306。这个模型解释了为什么修改一个字符后需要刷新，也解释了为什么坐标、页地址和位运算必须一致。</p>
-        <h3>4. <span class="inline-code">oled_printf()</span> 为什么属于应用友好的接口</h3>
-        <p>应用层最关心的是“在第几行显示什么”，不应该每次都手动计算字模地址和页偏移。<span class="inline-code">oled_printf()</span> 先用 <span class="inline-code">vsnprintf()</span> 把格式化参数变成字符串，再调用 <span class="inline-code">OLED_ShowString()</span> 把字符转换成像素并写入缓存，最后调用 <span class="inline-code">OLED_Refresh()</span> 统一发送。这个函数把“文字表达”和“总线传输”隔开了；代价是每次调用可能刷新整屏，因此高频数据显示时应考虑局部刷新、限频或先更新缓存再集中刷新。</p>
+        <h3>4. 为什么当前工程要增加 APP_OLED 封装</h3>
+        <p>081501 的 <span class="inline-code">oled_printf()</span> 可以直接完成格式化和刷新，但当前工程遵守“硬件初始化与用户运行函数分离”的约定。因此应用代码不直接拼接 PB8/PB9 时序，也不直接依赖坐标换算，而是调用 <span class="inline-code">APP_OLED_ShowLine8()</span> 或 <span class="inline-code">APP_OLED_ShowLine16()</span>。APP 层负责行号、字符串长度和启动画面；硬件层继续负责 <span class="inline-code">OLED_ShowString()</span>、字模和显存。这样以后更换页面内容时，不需要改 I²C 驱动。</p>
         <div class="term-grid"><div class="term-card"><strong>SCL / SDA</strong><span>时钟线和数据线；SCL 决定采样节拍，SDA 承载地址、命令或数据。</span></div><div class="term-card"><strong>GDDRAM</strong><span>SSD1306 内部保存像素状态的显示 RAM，面板扫描电路从这里取数据。</span></div><div class="term-card"><strong>OLED_GRAM</strong><span>MCU 侧的画布缓存，应用先改它，再通过刷新函数同步到屏幕。</span></div></div>
         <div class="misconception"><strong>常见误解：调用 OLED_ShowString() 就一定已经显示。</strong><p>如果函数只修改了 MCU 侧缓存而没有执行 <span class="inline-code">OLED_Refresh()</span>，SSD1306 内部数据并没有更新；即使刷新了，若 I²C 地址、ACK、页地址或引脚模式错误，也可能看不到正确画面。</p></div>
     </div></section>
@@ -42,6 +63,73 @@
     <section id="bus" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">第一步：I²C 的两根线为什么能传数据</h2><p class="section-lead">参考工程使用 GPIO 模拟 I²C：PB8 为 SCL，PB9 为 SDA。I²C 的线路通常需要上拉，设备通过释放线路而不是强行推高来共享总线。</p>
         <div class="signal-strip"><div><strong>SCL</strong><span>PB8 时钟</span></div><div><strong>SDA</strong><span>PB9 数据</span></div><div><strong>空闲</strong><span>两线为高</span></div><div><strong>START</strong><span>SDA 先降</span></div><div><strong>STOP</strong><span>SDA 后升</span></div></div>
+        <h3>开漏的本质：设备只负责“拉低”，不负责“推高”</h3>
+        <p>I²C 的开漏（Open-Drain）输出可以先用一个很直观的模型理解：GPIO 内部有一只接地开关。开关导通时，线路被主动拉到低电平；开关关断时，设备与线路“断开”，这叫释放（release），并不是主动输出高电平。线路上方的上拉电阻把释放后的总线慢慢拉回高电平，所以“高”来自上拉，“低”来自某个设备主动下拉。</p>
+        <div class="grid grid-3"><article class="info-card"><div class="icon">0</div><h3>主动拉低</h3><p>输出 0 时，NMOS 导通，SDA/SCL 被接向 GND，总线稳定为低电平。</p></article><article class="info-card"><div class="icon">Z</div><h3>释放线路</h3><p>输出 1 在开漏语义中通常等价于关闭下拉管，让上拉电阻把线路恢复为高电平。</p></article><article class="info-card"><div class="icon">AND</div><h3>线与关系</h3><p>只要 MCU 或 OLED 任意一方拉低，总线就是低；只有双方都释放时，总线才是高。</p></article></div>
+        <figure class="oled-figure">
+            <svg viewBox="0 0 960 300" role="img" aria-labelledby="oled-open-drain-title oled-open-drain-desc">
+                <title id="oled-open-drain-title">I²C 开漏输出与上拉电阻示意图</title>
+                <desc id="oled-open-drain-desc">VDD 通过上拉电阻连接到 SDA 总线，MCU 和 OLED 各自通过开漏下拉管连接到地。双方释放时总线为高，任意一方拉低时总线为低。</desc>
+                <text x="120" y="26" class="oled-svg-label" text-anchor="middle">VDD</text>
+                <line x1="120" y1="34" x2="120" y2="58" class="oled-svg-rail"></line>
+                <rect x="102" y="58" width="36" height="72" class="oled-svg-node"></rect>
+                <text x="120" y="88" class="oled-svg-small" text-anchor="middle">R</text>
+                <text x="120" y="106" class="oled-svg-small" text-anchor="middle">上拉</text>
+                <line x1="120" y1="130" x2="120" y2="164" class="oled-svg-pull"></line>
+                <line x1="80" y1="164" x2="880" y2="164" class="oled-svg-pull"></line>
+                <circle cx="120" cy="164" r="5" fill="var(--primary-color)"></circle>
+                <text x="885" y="158" class="oled-svg-label">SDA 总线</text>
+                <text x="885" y="180" class="oled-svg-small">高电平由上拉提供</text>
+
+                <line x1="320" y1="164" x2="320" y2="194" class="oled-svg-rail"></line>
+                <rect x="275" y="194" width="90" height="48" rx="6" class="oled-svg-node"></rect>
+                <text x="320" y="215" class="oled-svg-small" text-anchor="middle">MCU 开漏</text>
+                <text x="320" y="233" class="oled-svg-small" text-anchor="middle">NMOS</text>
+                <line x1="320" y1="242" x2="320" y2="262" class="oled-svg-low"></line>
+                <line x1="300" y1="262" x2="340" y2="262" class="oled-svg-low"></line>
+                <line x1="306" y1="268" x2="334" y2="268" class="oled-svg-low"></line>
+                <line x1="312" y1="274" x2="328" y2="274" class="oled-svg-low"></line>
+                <text x="320" y="294" class="oled-svg-small" text-anchor="middle">输出 0：拉低</text>
+
+                <line x1="650" y1="164" x2="650" y2="194" class="oled-svg-rail"></line>
+                <rect x="605" y="194" width="90" height="48" rx="6" class="oled-svg-node"></rect>
+                <text x="650" y="215" class="oled-svg-small" text-anchor="middle">OLED 开漏</text>
+                <text x="650" y="233" class="oled-svg-small" text-anchor="middle">NMOS</text>
+                <line x1="650" y1="242" x2="650" y2="262" class="oled-svg-low"></line>
+                <line x1="630" y1="262" x2="670" y2="262" class="oled-svg-low"></line>
+                <line x1="636" y1="268" x2="664" y2="268" class="oled-svg-low"></line>
+                <line x1="642" y1="274" x2="658" y2="274" class="oled-svg-low"></line>
+                <text x="650" y="294" class="oled-svg-small" text-anchor="middle">ACK：拉低</text>
+
+                <path d="M 220 74 C 270 52, 350 52, 400 74" class="oled-svg-high"></path>
+                <text x="310" y="52" class="oled-svg-small" text-anchor="middle">双方释放 → 上拉为高</text>
+                <path d="M 455 122 C 505 104, 575 104, 625 122" class="oled-svg-low"></path>
+                <text x="540" y="101" class="oled-svg-small" text-anchor="middle">任意一方拉低 → 总线为低</text>
+            </svg>
+            <figcaption>图 1　开漏总线的“高阻释放”不是输出高电平。ACK 阶段尤其重要：MCU 释放 SDA，OLED 才能接管下拉管，把总线拉低。</figcaption>
+        </figure>
+        <div class="callout"><strong>把代码读成电气动作：</strong><span class="inline-code">OLED_SDIN_Clr()</span> 表示主动拉低；在真正的开漏实现中，<span class="inline-code">OLED_SDIN_Set()</span> 的教学含义应理解为“释放 SDA”，而不是“强推高 SDA”。因此 ACK 前要切换为输入/高阻或使用开漏输出释放，读完 ACK 后再恢复主机驱动。</div>
+        <div class="code-container"><div class="code-header"><span>OLED.c · GD32 开漏 GPIO 初始化</span><button class="copy-btn" data-target="oled-open-drain-init">复制代码</button></div><pre><code id="oled-open-drain-init">void OLED_GPIO_Init(void)
+{
+    rcu_periph_clock_enable(RCU_GPIOB);
+
+    gpio_mode_set(OLED_SCL_PORT, GPIO_MODE_OUTPUT,
+                  GPIO_PUPD_PULLUP, OLED_SCL_PIN);
+    gpio_output_options_set(OLED_SCL_PORT, GPIO_OTYPE_OD,
+                             GPIO_OSPEED_50MHZ, OLED_SCL_PIN);
+
+    gpio_mode_set(OLED_SDA_PORT, GPIO_MODE_OUTPUT,
+                  GPIO_PUPD_PULLUP, OLED_SDA_PIN);
+    gpio_output_options_set(OLED_SDA_PORT, GPIO_OTYPE_OD,
+                             GPIO_OSPEED_50MHZ, OLED_SDA_PIN);
+
+    OLED_SCLK_Set();       /* 释放 SCL */
+    OLED_SDIN_Set();       /* 释放 SDA */
+}
+
+/* ACK 前：SDA 切换为输入，让 OLED 接管线路 */
+gpio_mode_set(OLED_SDA_PORT, GPIO_MODE_INPUT,
+              GPIO_PUPD_PULLUP, OLED_SDA_PIN);</code></pre></div>
         <div class="grid grid-3"><article class="info-card"><div class="icon">↔</div><h3>开漏/释放</h3><p>主机可以拉低 SDA/SCL，但高电平通常由上拉电阻提供。软件模拟时不能把从机 ACK 期间的 SDA 继续强拉高。</p></article><article class="info-card"><div class="icon">CLK</div><h3>时钟由主机控制</h3><p>SCL 的每个脉冲定义一位数据的采样窗口。SDA 应在 SCL 低电平期间改变，在高电平期间保持。</p></article><article class="info-card"><div class="icon">ACK</div><h3>第 9 个时钟</h3><p>发送 8 位后，主机释放 SDA，由从机在第 9 个时钟拉低表示 ACK；没有 ACK 就不能假设设备已经接收。</p></article></div>
         <div class="code-container"><div class="code-header"><span>OLED.h · 软件 I²C 引脚宏</span><button class="copy-btn" data-target="oled-pins">复制代码</button></div><pre><code id="oled-pins">#define OLED_SCL_PORT    GPIOB
 #define OLED_SCL_PIN     GPIO_PIN_8
@@ -59,6 +147,87 @@
     <section id="bit" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">第二步：把 I²C 拆成起始、字节、ACK 和停止</h2><p class="section-lead">软件 I²C 的“底层”不是一个神秘库，而是对 SDA/SCL 高低电平顺序的精确控制。</p>
         <div class="flow"><div class="flow-box">SDA 高→低</div><div class="flow-arrow">→</div><div class="flow-box">SCL 拉低</div><div class="flow-arrow">→</div><div class="flow-box">发送 8 bit</div><div class="flow-arrow">→</div><div class="flow-box">释放 SDA</div><div class="flow-arrow">→</div><div class="flow-box">读取 ACK</div><div class="flow-arrow">→</div><div class="flow-box">SDA 低→高</div></div>
+        <figure class="oled-figure">
+            <svg viewBox="0 0 1080 360" role="img" aria-labelledby="oled-i2c-timing-title oled-i2c-timing-desc">
+                <title id="oled-i2c-timing-title">I²C 一字节传输的完整时序图</title>
+                <desc id="oled-i2c-timing-desc">图中从空闲开始，展示 START、D7 到 D0 八个数据位、第九个 ACK 时钟和 STOP。SDA 在 SCL 低电平期间改变，在 SCL 高电平期间稳定。</desc>
+                <line x1="145" y1="82" x2="1035" y2="82" class="oled-svg-guide"></line>
+                <line x1="145" y1="148" x2="1035" y2="148" class="oled-svg-guide"></line>
+                <line x1="145" y1="210" x2="1035" y2="210" class="oled-svg-guide"></line>
+                <line x1="145" y1="278" x2="1035" y2="278" class="oled-svg-guide"></line>
+                <text x="32" y="108" class="oled-svg-label">SCL</text>
+                <text x="32" y="236" class="oled-svg-label">SDA</text>
+                <text x="32" y="312" class="oled-svg-small">说明</text>
+
+                <g class="oled-svg-small" text-anchor="middle">
+                    <text x="178" y="34">空闲</text><text x="235" y="34">START</text>
+                    <text x="331" y="34">D7</text><text x="406" y="34">D6</text><text x="481" y="34">D5</text><text x="556" y="34">D4</text>
+                    <text x="631" y="34">D3</text><text x="706" y="34">D2</text><text x="781" y="34">D1</text><text x="856" y="34">D0</text>
+                    <text x="931" y="34">ACK</text><text x="1000" y="34">STOP</text>
+                </g>
+                <g class="oled-svg-guide">
+                    <line x1="220" y1="48" x2="220" y2="288"></line><line x1="275" y1="48" x2="275" y2="288"></line>
+                    <line x1="350" y1="48" x2="350" y2="288"></line><line x1="425" y1="48" x2="425" y2="288"></line>
+                    <line x1="500" y1="48" x2="500" y2="288"></line><line x1="575" y1="48" x2="575" y2="288"></line>
+                    <line x1="650" y1="48" x2="650" y2="288"></line><line x1="725" y1="48" x2="725" y2="288"></line>
+                    <line x1="800" y1="48" x2="800" y2="288"></line><line x1="875" y1="48" x2="875" y2="288"></line>
+                    <line x1="950" y1="48" x2="950" y2="288"></line><line x1="1030" y1="48" x2="1030" y2="288"></line>
+                </g>
+
+                <polyline points="145,82 275,82 275,148 312,148 312,82 350,82 350,148 387,148 387,82 425,82 425,148 462,148 462,82 500,82 500,148 537,148 537,82 575,82 575,148 612,148 612,82 650,82 650,148 687,148 687,82 725,82 725,148 762,148 762,82 800,82 800,148 837,148 837,82 875,82 875,148 912,148 912,82 950,82 1030,82" class="oled-svg-data"></polyline>
+                <g aria-label="SCL 高电平采样点">
+                    <circle cx="331" cy="82" r="4" class="oled-svg-sample"></circle><circle cx="406" cy="82" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="481" cy="82" r="4" class="oled-svg-sample"></circle><circle cx="556" cy="82" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="631" cy="82" r="4" class="oled-svg-sample"></circle><circle cx="706" cy="82" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="781" cy="82" r="4" class="oled-svg-sample"></circle><circle cx="856" cy="82" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="931" cy="82" r="4" class="oled-svg-sample"></circle>
+                </g>
+                <g aria-label="SDA 对应采样点">
+                    <circle cx="331" cy="198" r="4" class="oled-svg-sample"></circle><circle cx="406" cy="198" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="481" cy="198" r="4" class="oled-svg-sample"></circle><circle cx="556" cy="266" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="631" cy="266" r="4" class="oled-svg-sample"></circle><circle cx="706" cy="198" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="781" cy="198" r="4" class="oled-svg-sample"></circle><circle cx="856" cy="198" r="4" class="oled-svg-sample"></circle>
+                    <circle cx="931" cy="266" r="4" class="oled-svg-sample"></circle>
+                </g>
+                <polyline points="145,210 220,210 220,266 275,266 290,266 290,198 350,198 350,198 365,198 365,266 425,266 425,266 440,266 440,198 500,198 500,198 515,198 515,266 650,266 650,266 665,266 665,198 725,198 800,198 875,198 875,198 900,198 900,266 950,266 1000,266 1000,210 1030,210" class="oled-svg-data"></polyline>
+                <text x="585" y="190" class="oled-svg-small" text-anchor="middle">数据示例：10100111</text>
+                <text x="912" y="286" class="oled-svg-small" text-anchor="middle">主机释放 SDA，OLED 拉低 ACK</text>
+                <text x="1000" y="316" class="oled-svg-small" text-anchor="middle">SCL 高时 SDA 上升</text>
+                <text x="190" y="330" class="oled-svg-small">黄色点表示采样点：每个点都位于 SCL 高电平中段，SDA 在此处必须稳定；数据位只在 SCL 低电平期间准备。</text>
+            </svg>
+            <figcaption>图 2　完整 I²C 字节时序。上方 SCL 的每个高电平是一次采样窗口；下方 SDA 在低电平阶段准备下一位，在第 9 个时钟暂时交给从机产生 ACK。</figcaption>
+        </figure>
+        <figure class="oled-figure">
+            <svg viewBox="0 0 960 240" role="img" aria-labelledby="oled-ack-timing-title oled-ack-timing-desc">
+                <title id="oled-ack-timing-title">I²C ACK 阶段的 SDA 控制权交接时序</title>
+                <desc id="oled-ack-timing-desc">主机发送完第八位后释放 SDA，总线由上拉暂时拉高，OLED 在第九个时钟期间拉低 SDA 表示 ACK，随后主机重新获得控制权。</desc>
+                <line x1="175" y1="58" x2="910" y2="58" class="oled-svg-guide"></line>
+                <line x1="175" y1="126" x2="910" y2="126" class="oled-svg-guide"></line>
+                <line x1="175" y1="194" x2="910" y2="194" class="oled-svg-guide"></line>
+                <text x="24" y="64" class="oled-svg-label">主机 SDA</text>
+                <text x="24" y="132" class="oled-svg-label">总线 SDA</text>
+                <text x="24" y="200" class="oled-svg-label">第 9 个时钟</text>
+                <rect x="175" y="38" width="290" height="38" rx="6" class="oled-svg-active"></rect>
+                <rect x="465" y="38" width="445" height="38" rx="6" class="oled-svg-release"></rect>
+                <text x="320" y="62" class="oled-svg-small" text-anchor="middle">主机主动驱动第 8 位</text>
+                <text x="687" y="62" class="oled-svg-small" text-anchor="middle">主机释放 SDA（高阻）</text>
+                <line x1="175" y1="126" x2="465" y2="126" class="oled-svg-low"></line>
+                <line x1="465" y1="126" x2="620" y2="126" class="oled-svg-high"></line>
+                <line x1="620" y1="126" x2="770" y2="126" class="oled-svg-low"></line>
+                <line x1="770" y1="126" x2="910" y2="126" class="oled-svg-high"></line>
+                <text x="545" y="112" class="oled-svg-small" text-anchor="middle">上拉恢复高</text>
+                <text x="695" y="112" class="oled-svg-small" text-anchor="middle">OLED ACK：拉低</text>
+                <polyline points="465,194 465,214 620,214 620,194 770,194 770,214 910,214" class="oled-svg-data"></polyline>
+                <line x1="465" y1="28" x2="465" y2="220" class="oled-svg-guide"></line>
+                <line x1="620" y1="28" x2="620" y2="220" class="oled-svg-guide"></line>
+                <line x1="770" y1="28" x2="770" y2="220" class="oled-svg-guide"></line>
+                <text x="465" y="232" class="oled-svg-small" text-anchor="middle">释放</text>
+                <text x="695" y="232" class="oled-svg-small" text-anchor="middle">ACK 采样</text>
+                <text x="770" y="232" class="oled-svg-small" text-anchor="middle">结束</text>
+            </svg>
+            <figcaption>图 3　ACK 不是主机发送的第 9 位，而是发送方释放 SDA 后，从机在第 9 个时钟主动拉低的应答。</figcaption>
+        </figure>
+        <div class="callout warning"><strong>三类典型错误：</strong>把 SDA 配成推挽并强推高，会阻止 OLED 拉低 ACK；没有上拉电阻，线路释放后不会可靠回到高电平；在 SCL 高电平期间随意改变 SDA，接收方可能把它误判为 START、STOP 或错误数据。</div>
         <div class="code-container"><div class="code-header"><span>OLED.c · 起始/停止条件教学重写</span><button class="copy-btn" data-target="i2c-start-stop">复制代码</button></div><pre><code id="i2c-start-stop">void I2C_Start(void)
 {
     OLED_SDIN_Set();
@@ -134,7 +303,7 @@ void OLED_Clear(void)
     </div></section>
 
     <section id="api" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第五步：从像素到字符，再到格式化输出</h2><p class="section-lead">驱动 API 逐层抽象：字节接口负责总线，点线圆负责像素，字符/数字负责字模，<span class="inline-code">oled_printf()</span> 负责应用层格式化。</p>
+        <h2 class="section-title">第五步：从像素到字符，再到 APP 显示封装</h2><p class="section-lead">驱动 API 逐层抽象：字节接口负责总线，点线圆负责像素，字符/数字负责字模，APP 层负责把“第几行显示什么”转换成稳定调用。</p>
         <div class="code-container"><div class="code-header"><span>OLED.h · 原始公开接口</span><button class="copy-btn" data-target="oled-api">复制代码</button></div><pre><code id="oled-api">void I2C_Start(void);
 void I2C_Stop(void);
 void I2C_WaitAck(void);
@@ -148,15 +317,24 @@ void OLED_ShowChar(u8 x, u8 y, u8 chr, u8 size1);
 void OLED_ShowString(u8 x, u8 y, u8 *chr, u8 size1);
 void OLED_ShowNum(u8 x, u8 y, u32 num, u8 len, u8 size1);
 int oled_printf(uint8_t x, uint8_t y, const char *format, ...);</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP 层 · 一次完整显示更新</span><button class="copy-btn" data-target="oled-app">复制代码</button></div><pre><code id="oled-app">void OLED_StatusTask(void)
+        <div class="code-container"><div class="code-header"><span>APP_OLED.c · 启动与按行显示（省略清行辅助函数）</span><button class="copy-btn" data-target="oled-app">复制代码</button></div><pre><code id="oled-app">void APP_OLED_Init(void)
 {
+    OLED_Init();
     OLED_Clear();
-    oled_printf(0, 0, "%s", "GD32 READY");
-    oled_printf(0, 1, "KEY=%u", Key_Value);
-    oled_printf(0, 2, "ADC=%u", adc_value);
+    APP_OLED_ShowLine16(0U, "GD32 CIMC");
+    APP_OLED_ShowLine16(1U, "OLED READY");
     OLED_Refresh();
+}
+
+void APP_OLED_ShowLine8(uint8_t row, const char *text)
+{
+    char line[22];
+
+    /* 实际实现会先补空格，再交给底层负责字模与显存 */
+    APP_OLED_CopyLine(line, 21U, text);
+    OLED_ShowString(0U, (u8)(row * 8U), (u8 *)line, 8U);
 }</code></pre></div>
-        <div class="source-map"><span>字库：OLEDfont.h</span><span>缓存：OLED_GRAM</span><span>传输：OLED_WR_Byte</span><span>业务：oled_printf</span><span>提交：OLED_Refresh</span></div>
+        <div class="source-map"><span>字库：OLEDfont.h</span><span>缓存：OLED_GRAM</span><span>硬件：OLED_ShowString</span><span>应用：APP_OLED_ShowLine8/16</span><span>提交：APP_OLED_Refresh</span></div>
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
@@ -175,44 +353,28 @@ int oled_printf(uint8_t x, uint8_t y, const char *format, ...);</code></pre></di
     }
 }</code></pre></div>
         <div class="grid grid-3"><article class="info-card"><h3>整屏刷新</h3><p>实现简单，适合低频状态页；代价是总线占用和刷新时间较高。</p></article><article class="info-card"><h3>局部刷新</h3><p>记录变化区域，只发送需要变化的页和列；实现复杂，但减少 I²C 流量。</p></article><article class="info-card"><h3>任务刷新</h3><p>让 OLED 任务以 50～200 ms 等合适周期运行，避免抢占 UART/ADC 等实时路径。</p></article></div>
-        <div class="code-container"><div class="code-header"><span>OLED.c · oled_printf 的应用封装</span><button class="copy-btn" data-target="oled-printf">复制代码</button></div><pre><code id="oled-printf">int oled_printf(uint8_t x, uint8_t y, const char *format, ...)
-{
-    char buffer[64];
-    va_list arg;
-    int len;
+        <div class="code-container"><div class="code-header"><span>APP/User/main.c · 当前工程的应用调用方式</span><button class="copy-btn" data-target="oled-main-app">复制代码</button></div><pre><code id="oled-main-app">System_Init();
 
-    va_start(arg, format);
-    len = vsnprintf(buffer, sizeof(buffer), format, arg);
-    va_end(arg);
+/* System_Init() 内部已经调用 APP_OLED_Init() */
+APP_OLED_Clear();
+APP_OLED_ShowLine8(0U, "KEY / ADC / RS485");
+APP_OLED_ShowLine8(1U, "SYSTEM READY");
+APP_OLED_ShowNumber(0U, 16U, 123U, 3U, 8U);
+APP_OLED_Refresh();
 
-    OLED_ShowString(x, y * 16U,
-                    (unsigned char *)buffer, 16U);
-    OLED_Refresh();
-    return len;
-}</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>APP/User/main.c · OLED 在应用层的实际使用</span><button class="copy-btn" data-target="oled-main-app">复制代码</button></div><pre><code id="oled-main-app">System_Init();
-OLED_Clear();
-oled_printf(0, 0, "%s", TEAM_ID);
-oled_printf(0, 1, "%s", "IDLE      ");
-
-/* 按键、ADC 或协议任务发生变化时，再由应用层更新对应区域 */
-if (Key_Value == 1U)
-{
-    oled_printf(0, 1, "%s", "FACTORY   ");
-}
-else if (Key_Value == 2U)
-{
-    oled_printf(0, 1, "%s", "NORMAL    ");
-}</code></pre></div>
-        <div class="callout warning"><strong>显示不是实时中断工作</strong>一帧画面需要多次 GPIO 翻转和字节发送，不能把整屏刷新放进 KEY/UART 的 ISR 中。中断只设置标志，显示任务再完成画面提交；应用层调用 <span class="inline-code">oled_printf()</span> 时也要考虑刷新耗时。</div>
+/* 页面内容发生变化时再更新，避免每个 1 ms 周期整屏刷新 */
+APP_OLED_ShowLine16(0U, "GD32 CIMC");
+APP_OLED_ShowLine16(1U, "RUNNING");
+APP_OLED_Refresh();</code></pre></div>
+        <div class="callout warning"><strong>显示不是实时中断工作</strong>一帧画面需要多次 GPIO 翻转和字节发送，不能把整屏刷新放进 KEY/UART 的 ISR 中。中断只设置标志，显示任务再调用 APP_OLED 的按行接口并统一刷新；当前工程暂不擅自增加 OLED 调度任务。</div>
     </div></section>
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
         <div class="debug-list"><div class="debug-item"><strong>全黑</strong><span>检查 PB8/PB9、上拉、电源、I²C 地址、OLED_Init 初始化命令和显示开启命令。</span></div><div class="debug-item"><strong>乱码/花屏</strong><span>检查 START/STOP、ACK、命令/数据控制字节、页地址和字节发送顺序。</span></div><div class="debug-item"><strong>缓存变了但屏幕不变</strong><span>确认是否调用 <span class="inline-code">OLED_Refresh()</span>，以及刷新任务是否真正运行。</span></div><div class="debug-item"><strong>显示撕裂</strong><span>避免在画面写入一半时刷新，可以先完成 GRAM，再统一提交。</span></div></div>
-        <div class="exercise-board" style="margin-top:20px"><h3>实验：显示一页系统状态</h3><ol><li>用逻辑分析仪观察 <span class="inline-code">I2C_Start()</span>、地址、控制字节、数据和 STOP。</li><li>在 <span class="inline-code">OLED_GRAM</span> 中画一个点，验证 page/bit 映射。</li><li>显示 LED 状态、KEY 事件和 ADC 电压，最后统一调用 <span class="inline-code">OLED_Refresh()</span>。</li><li>把整屏刷新周期改为 50 ms、100 ms、500 ms，观察总线占用和视觉效果。</li></ol></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：从 APP 启动画面到应用页面</h3><ol><li>调用 <span class="inline-code">APP_OLED_Init()</span>，确认屏幕显示 <span class="inline-code">GD32 CIMC</span> 和 <span class="inline-code">OLED READY</span>。</li><li>用逻辑分析仪观察底层 <span class="inline-code">I2C_Start()</span>、地址、控制字节、数据和 STOP。</li><li>使用 <span class="inline-code">APP_OLED_ShowLine8()</span> 显示 4 行短文本，使用 <span class="inline-code">APP_OLED_ShowLine16()</span> 显示 2 行大字体文本。</li><li>调用多个显示接口后只执行一次 <span class="inline-code">APP_OLED_Refresh()</span>，观察总线占用和画面完整性。</li></ol></div>
         <div class="quiz"><h3>自测：为什么 OLED_ShowString() 后屏幕可能仍然没有变化？</h3><button class="quiz-option">A. 因为它只修改 OLED_GRAM，还没有执行 OLED_Refresh()</button><button class="quiz-option">B. 因为字符串不能显示在 OLED 上</button><button class="quiz-option">C. 因为 I²C 不支持数据模式</button><div class="quiz-answer">答案：A。显示 API 先把字模写入 MCU 缓存，统一刷新函数才会通过 I²C 把缓存发送到 SSD1306。</div></div>
-        <div class="callout success"><strong>本课完成标准</strong>能够从 PB8/PB9 波形追踪到 SSD1306 命令和 GDDRAM 页地址，并解释 <span class="inline-code">OLED_GRAM</span>、<span class="inline-code">OLED_ShowString()</span>、<span class="inline-code">OLED_Refresh()</span> 和 <span class="inline-code">oled_printf()</span> 的分层关系。</div>
+        <div class="callout success"><strong>本课完成标准</strong>能够从 PB8/PB9 波形追踪到 SSD1306 命令和 GDDRAM 页地址，并解释 <span class="inline-code">OLED_GRAM</span>、<span class="inline-code">OLED_ShowString()</span>、<span class="inline-code">OLED_Refresh()</span> 与 <span class="inline-code">APP_OLED_ShowLine8/16()</span> 的分层关系。</div>
     </div></section>
 </main>
 <footer class="footer">嵌入式开发12 · I²C OLED / SSD1306 · 教学示例依据 081501/APP/Driver/OLED 整理</footer>

@@ -25,6 +25,7 @@
 |------|----------|----------|--------|----------|
 | SysTick 系统时基与毫秒延时 | `../User/systick.c`、`../User/systick.h` | 需要使用 GD32F4xx SysTick 产生 1 ms 节拍、阻塞毫秒延时或读取系统毫秒时间时 | 不用于在 SysTick 中断中执行 OLED、通信、Flash 等复杂业务 | 2026-08-19 |
 | 六路 GPIO LED 驱动与逻辑状态映射 | `../HardWare/LED/LED.c`、`../HardWare/LED/LED.h` | 使用 GPIOD PD10～PD15、`ucLed[6]` 和 `led_disp()` 控制六路 LED 时 | 不在 LED 驱动中实现长时间阻塞或复杂业务状态机 | 2026-08-19 |
+| OLED APP 按行显示与统一刷新封装 | `../Function/APP_OLED.c`、`../Function/APP_OLED.h`，底层复用 `../HardWare/OLED/OLED.c`、`../HardWare/OLED/OLED.h` | 使用用户已移植的 PB8/PB9 软件 I²C OLED 硬件层，需要启动画面、6×8/8×16 ASCII 按行显示、数字显示和显存统一刷新时 | 不在 APP 层直接操作 PB8/PB9，不在本封装中决定 ADC/KEY/RS485 业务页面或注册高频 OLED 调度任务 | 2026-08-21 |
 | 五路 GPIO Key 原始输入驱动 | `../HardWare/KEY/KEY.c`、`../HardWare/KEY/KEY.h` | 使用 PE7/PE8/PE9/PE10/PE11，内部上拉、低电平有效，并需要 `key_read_raw()` 或 `key_is_pressed()` 读取普通按键时 | 不在 Key 硬件层实现消抖、单击/长按、组合键或 ebtn 事件状态机；PA0 的 Key6 唤醒 EXTI 不属于普通按键 APP | 2026-08-19 |
 | 结构体 Key APP 事件状态机 | `../Function/APP_KEY.c`、`../Function/APP_KEY.h` | 需要在不使用 ebtn 的情况下实现消抖、单击、双击、长按、组合键，或切换到连续采样消抖模式时 | 不在 APP_KEY 中直接控制 LED 或其他外设；业务层通过 `APP_Key_GetEvent()` 取事件 | 2026-08-19 |
 | USART0 硬件初始化与轮询收发 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h` | 使用 GPIOA PA9/PA10、AF7，以 8N1、无硬件流控方式启用 USART0，并需要字节/字符串轮询发送或非阻塞轮询接收时 | 不在本模块实现 DMA、串口中断、收发缓存、协议解析或 APP 用户逻辑 | 2026-08-19 |
