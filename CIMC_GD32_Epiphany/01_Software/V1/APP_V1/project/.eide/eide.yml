@@ -19,6 +19,8 @@ virtualFolder:
         - path: ../HardWare/LED/LED.c
         - path: ../HardWare/KEY/KEY.c
         - path: ../HardWare/USART/USART.c
+        - path: ../HardWare/ADC/ADC.c
+        - path: ../HardWare/DAC/DAC.c
       folders: []
     - name: Protocol
       files: []
@@ -111,6 +113,8 @@ targets:
         - RTE/_Epiphany_GD32_CIMC
         - ../HardWare/KEY
         - ../HardWare/USART
+        - ../HardWare/ADC
+        - ../HardWare/DAC
       libList: []
     excludeList: []
     settings:

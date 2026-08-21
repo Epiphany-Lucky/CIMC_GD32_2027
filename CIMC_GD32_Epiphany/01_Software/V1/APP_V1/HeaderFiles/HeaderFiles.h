@@ -15,12 +15,16 @@
 #include "LED.h"           // LED 
 #include "KEY.h"           // KEY
 #include "USART.h"         // USART0
+#include "ADC.h"           // 板载 ADC0/PC0 与 DAC 回读 ADC1/PC1
+#include "DAC.h"           // DAC0_OUT0
 
 
 #include "APP_KEY.h"
 #include "APP_LED.h"
 #include "APP_UART.h"
 #include "APP_RS485.h"
+#include "APP_ADC.h"
+#include "APP_DAC.h"
 
 #endif
 

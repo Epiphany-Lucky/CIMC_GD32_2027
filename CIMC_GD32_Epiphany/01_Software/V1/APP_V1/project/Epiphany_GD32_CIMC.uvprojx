@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_STDPERIPH_DRIVER,GD32F470</Define>
               <Undefine></Undefine>
-              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\HardWare\USART;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
+              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\HardWare\USART;..\HardWare\ADC;..\HardWare\DAC;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -419,6 +419,16 @@
               <FileType>1</FileType>
               <FilePath>..\HardWare\USART\USART.c</FilePath>
             </File>
+            <File>
+              <FileName>ADC.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\ADC\ADC.c</FilePath>
+            </File>
+            <File>
+              <FileName>DAC.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\DAC\DAC.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -451,6 +461,16 @@
               <FileName>APP_RS485.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Function\APP_RS485.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_ADC.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_ADC.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_DAC.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_DAC.c</FilePath>
             </File>
           </Files>
         </Group>

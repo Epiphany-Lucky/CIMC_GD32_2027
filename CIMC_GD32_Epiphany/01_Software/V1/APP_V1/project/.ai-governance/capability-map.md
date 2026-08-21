@@ -15,7 +15,9 @@
 
 | 能力 | 复用入口 | 适用场景 | 不适用 | 登记日期 |
 |------|----------|----------|--------|----------|
-| | | | | |
+| 课程网页视觉样式 | `D:/desktop/2027年CIMC培训/HTML+Markdown/<课程>/HTML/assets/courseware.css` | 课程页面需要统一的深色主题、卡片、代码块、导航和响应式布局时 | 不用于承载课程专属事实或替代 HTML 正文 | 2026-08-20 |
+| 课程网页既有交互 | `D:/desktop/2027年CIMC培训/HTML+Markdown/<课程>/HTML/assets/courseware.js` | 课程页面需要既有导航、折叠、代码复制等交互时 | 不在其中写入某一门课的硬件初始化或业务逻辑 | 2026-08-20 |
+| 讲授级课程指南注入 | `D:/desktop/2027年CIMC培训/HTML+Markdown/00_课程总览/HTML/assets/lecture-guide.js` | 16 门课需要统一展示开场话术、学习目标、底层到应用、演示、排障、提问和作业时 | 不用于替代课程正文、修改固件或访问网络 | 2026-08-20 |
 
 ## 二、共享状态 / hooks / 工具函数
 
@@ -28,6 +30,8 @@
 | USART0 硬件初始化与轮询收发 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h` | 使用 GPIOA PA9/PA10、AF7，以 8N1、无硬件流控方式启用 USART0，并需要字节/字符串轮询发送或非阻塞轮询接收时 | 不在本模块实现 DMA、串口中断、收发缓存、协议解析或 APP 用户逻辑 | 2026-08-19 |
 | USART0 TX DMA 与 APP 发送包装 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h`、`../Function/APP_UART.c`、`../Function/APP_UART.h` | 需要使用 DMA1 CH7 / `DMA_SUBPERI4` 将内存中的 8 位数据发送到 USART0，并在 APP 层启动发送、查询忙状态或等待发送完成时 | 不用于 DMA 接收、USART 空闲中断、DMA 完成中断、环形队列或协议解析 | 2026-08-20 |
 | USART1 TX DMA 与 RS485 APP 发送包装 | `../HardWare/USART/USART.c`、`../HardWare/USART/USART.h`、`../Function/APP_RS485.c`、`../Function/APP_RS485.h` | 需要使用 DMA0 CH6 / `DMA_SUBPERI4` 通过 USART1 PA2 发送 RS485 数据，并由硬件层自动控制 PA1 DE 在发送与接收之间切换时 | 不用于 USART1 RX DMA、空闲中断、T3.5 定时、环形队列或协议解析；APP 层不直接操作 PA1 | 2026-08-20 |
+| 板载 ADC 与 DAC 回读的定时器触发 DMA 采样 | `../HardWare/ADC/ADC.c`、`../HardWare/ADC/ADC.h`、`../Function/APP_ADC.c`、`../Function/APP_ADC.h`、`../Function/APP_DAC.c`、`../Function/APP_DAC.h` | 使用 PC0/ADC0 通道10采集板载 VR1；仅在 PA4 外接到 PC1 时使用 PC1/ADC1 通道11，通过 DMA1 CH0/CH2 和 TIMER3 CH3 连续采样，并在 APP_ADC/APP_DAC 层读取原始编码或 V 浮点值 | 不在 ADC 底层实现滤波、OLED 显示、RS485 协议解析或业务告警；PC1 不作为第二个板载 ADC 接口；不得占用 USART0 的 DMA1 CH7 或 USART1 的 DMA0 CH6 | 2026-08-20 |
+| PA4 DAC 固定值输出 | `../HardWare/DAC/DAC.c`、`../HardWare/DAC/DAC.h`、`../Function/APP_DAC.c`、`../Function/APP_DAC.h` | 使用 PA4/DAC0_OUT0 输出 12 位固定编码，并由 APP 层调用输出封装时 | 不在本模块实现波形查表、DMA 波形输出或闭环控制；PA4 不作为普通 GPIO 使用 | 2026-08-20 |
 
 ## 三、后端 Service / Mapper
 
@@ -52,6 +56,7 @@
 | 能力 | 复用入口 | 适用场景 | 不适用 | 登记日期 |
 |------|----------|----------|--------|----------|
 | SysTick 课程文档结构 | `D:/desktop/2027年CIMC培训/HTML+Markdown/02_SysTick与系统时基/Markdown/02_SysTick与系统时基.md`、`D:/desktop/2027年CIMC培训/HTML+Markdown/02_SysTick与系统时基/HTML/index.html` | 同步系统时基实现说明、教学代码和验收标准时 | 不用于替代工程源代码或自动证明硬件运行结果 | 2026-08-19 |
+| 全课程讲授级页面结构 | `.ai-governance/html-lecture-depth-redesign.md`、`D:/desktop/2027年CIMC培训/HTML+Markdown/00_课程总览/HTML/assets/lecture-guide.js` | 扩展全部课程网页，使教师可以按统一的教学链路直接讲解时 | 不用于修改 `HTML课件` 参考目录、固件或 Markdown 源文件 | 2026-08-20 |
 
 ## 七、已知禁区
 
