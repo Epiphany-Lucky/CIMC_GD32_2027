@@ -147,7 +147,7 @@ RS485 收到 Modbus 请求
     → md_exchange()/md_Content()
     → md_Reply()
     → md_reply_back()
-    → RS485_SendBytes()
+    → USART1_DMA_Send()
 ~~~
 
 这样协议层负责寄存器格式，应用层负责把寄存器地址与 ADC、报警、DAC、Flash 等真实业务建立映射。

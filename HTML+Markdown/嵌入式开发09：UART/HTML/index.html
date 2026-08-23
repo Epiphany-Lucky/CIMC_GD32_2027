@@ -15,12 +15,12 @@
     <p class="subtitle">帧格式、寄存器标志、USART0 轮询、双路 TX DMA 与 RS485 应用层任务</p>
     <div class="course-meta"><span class="pill">USART0 PA9 / PA10</span><span class="pill">USART1 PA2 / PA3</span><span class="pill">RS485 PA1 DE</span><span class="pill">DMA1 CH7 / DMA0 CH6</span></div>
 </div></header>
-<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#frame">串行帧</a></li><li><a href="#hardware">硬件与寄存器</a></li><li><a href="#current-init">当前工程初始化</a></li><li><a href="#receive">轮询收发</a></li><li><a href="#dma">TX DMA</a></li><li><a href="#rs485">RS485 扩展</a></li><li><a href="#app">应用层</a></li><li><a href="#protocol">协议入口</a></li><li><a href="#buffer">后续缓冲区</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
+<nav class="top-nav"><ul><li><a class="active" href="#goal">学习目标</a></li><li><a href="#from-zero">从零理解</a></li><li><a href="#frame">串行帧</a></li><li><a href="#hardware">硬件与寄存器</a></li><li><a href="#current-init">当前工程初始化</a></li><li><a href="#receive">轮询收发</a></li><li><a href="#dma">TX DMA</a></li><li><a href="#uart-source-flow">DMA 源码讲解</a></li><li><a href="#rs485">RS485 扩展</a></li><li><a href="#app">应用层</a></li><li><a href="#protocol">协议入口</a></li><li><a href="#buffer">后续缓冲区</a></li><li><a href="#debug">调试验收</a></li></ul></nav>
 <main>
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">主线第 03 课 · 从字节流进入协议</p>
         <h2>UART 硬件只知道一串 0 和 1，完整消息、帧边界和命令含义都要由软件建立。</h2>
-        <p>本课同步当前 <span class="inline-code">APP_V1</span> 工程的 <span class="inline-code">HardWare/USART/USART.c/.h</span>、<span class="inline-code">Function/APP_UART.c/.h</span> 和 <span class="inline-code">Function/APP_RS485.c/.h</span>。当前已实现 <span class="inline-code">USART0_Init()</span>、<span class="inline-code">USART1_Init()</span>、USART0 轮询收发、USART0 TX DMA、USART1/RS485 TX DMA、<span class="inline-code">RS485_SendBytes()</span>、<span class="inline-code">RS485_Printf()</span> 和 <span class="inline-code">RS485_Task()</span>。USART1 使用 PA2/PA3，PA1 负责 DE 方向切换；USART1 RX DMA、空闲中断和协议缓存仍属于后续扩展。</p>
+        <p>本课同步当前 <span class="inline-code">APP_V1</span> 工程的 <span class="inline-code">HardWare/USART/USART.c/.h</span>、<span class="inline-code">Function/APP_UART.c/.h</span> 和 <span class="inline-code">Function/APP_RS485.c/.h</span>。当前已实现 <span class="inline-code">USART0_Init()</span>、<span class="inline-code">USART1_Init()</span>、USART0 轮询收发、USART0 TX DMA、USART1/RS485 TX DMA、<span class="inline-code">My_Printf()</span>、<span class="inline-code">RS485_Printf()</span> 和 <span class="inline-code">RS485_Task()</span>。USART1 使用 PA2/PA3，PA1 负责 DE 方向切换；USART1 RX DMA、空闲中断和协议缓存仍属于后续扩展。</p>
     </div></section>
 
     <section id="from-zero" class="section" data-reveal><div class="section-card">
@@ -34,7 +34,7 @@
         <h3>3. 从 printf 到电线，究竟经过了几层</h3>
         <div class="cause-chain"><div><strong>应用发送层</strong>——USART0 由 <span class="inline-code">My_Printf()</span> 启动，RS485 由 <span class="inline-code">RS485_Printf()</span> 启动。</div><div><strong>硬件发送层</strong>——USART0 使用 DMA1 CH7，USART1 使用 DMA0 CH6，把 RAM 中的字节搬到对应 USART 数据寄存器。</div><div><strong>RS485 方向层</strong>——USART1 DMA 启动前将 PA1 DE 拉高，确认 DMA 完成且 USART1 TC 置位后再拉低。</div><div><strong>串行器</strong>——USART 外设自动补起始位、停止位并按波特率移出每一位。</div><div><strong>应用任务层</strong>——<span class="inline-code">Uart_Task()</span> 和 <span class="inline-code">RS485_Task()</span> 分别组织普通 UART 与 RS485 发送。</div></div>
         <h3>4. 当前工程的发送接口为什么分成两层</h3>
-        <p><span class="inline-code">USART0_DMA_Send()</span> 是硬件层接口，接收数据地址和长度，负责启动一次 TX DMA；<span class="inline-code">My_Printf()</span> 是 APP 层包装，只接收以 <span class="inline-code">&#92;0</span> 结尾的字符串并调用硬件层。两层分开后，APP 任务不需要直接填写 DMA 结构体；如果 DMA 正忙，<span class="inline-code">My_Printf()</span> 会返回失败，调用者可以根据 <span class="inline-code">APP_UART_IsSending()</span> 决定后续处理。</p>
+        <p><span class="inline-code">USART0_DMA_Send()</span> 是硬件层接口，接收数据地址和长度，负责启动一次 TX DMA；<span class="inline-code">My_Printf()</span> 是 APP 层的字符串工具，只负责检查字符串长度后调用硬件层。发送状态直接调用已有的 <span class="inline-code">USART0_DMA_IsBusy()</span>，等待完成直接调用 <span class="inline-code">USART0_DMA_Wait()</span>，工程不再为这两个硬件函数增加重复的 APP 转发。</p>
         <div class="misconception"><strong>常见误解：TBE 变为 1 就代表整条消息发完了。</strong><p><span class="inline-code">TBE</span> 通常表示发送数据寄存器可以接收下一个字节，但最后一个字节可能仍在移位寄存器中发送。普通 UART 连续打印影响不大；RS485 若过早释放发送方向，会截断尾部，必须结合发送完成标志或驱动封装保证最后一位已经出去。</p></div>
     </div></section>
 
@@ -85,14 +85,9 @@ uint8_t USART0_DMA_IsBusy(void);
 void USART0_DMA_Wait(void);
 
 uint8_t My_Printf(const char *string);
-uint8_t APP_UART_IsSending(void);
-void APP_UART_WaitSendDone(void);
 void Uart_Task(void);
 
-uint8_t RS485_SendBytes(const uint8_t *data, uint16_t length);
 uint8_t RS485_Printf(const char *string);
-uint8_t APP_RS485_IsSending(void);
-void APP_RS485_WaitSendDone(void);
 void RS485_Task(void);</code></pre></div>
         <div class="tabs"><div class="tab-header"><button class="tab-btn active" data-tab="clock">时钟与复用</button><button class="tab-btn" data-tab="flags">状态标志</button><button class="tab-btn" data-tab="error">错误边界</button></div><div id="clock" class="tab-content active"><p>初始化不仅要设置波特率，还要开启 GPIO/USART/DMA 时钟、设置复用功能、配置数据格式和 NVIC 中断。任何一层缺失，都会表现为“串口没反应”。</p></div><div id="flags" class="tab-content"><p>接收数据寄存器非空、发送数据寄存器空、发送完成、线路空闲等状态都可能影响驱动分支。空闲中断不是收到“换行符”，而是线路在一个字符时间内没有新数据。</p></div><div id="error" class="tab-content"><p>还需要处理帧错误、噪声、溢出和奇偶校验错误。错误标志不清除时，可能导致中断反复进入或接收状态失步。</p></div></div>
     </div></section>
@@ -101,6 +96,7 @@ void RS485_Task(void);</code></pre></div>
         <h2 class="section-title">当前工程实现：USART0 与 USART1 初始化函数</h2>
         <p class="section-lead">下面的代码与当前 APP_V1 工程 <span class="inline-code">HardWare/USART/USART.c</span> 一致。USART0 使用 PA9/PA10，USART1/RS485 使用 PA2/PA3，PA1 作为 DE 方向控制；两个串口都配置为 115200、8N1。</p>
         <div class="callout success"><strong>当前配置口径</strong>USART0 使用 PA9/PA10，USART1 使用 PA2/PA3，均为 AF7、115200、8N1；USART0 TX DMA 使用 DMA1 CH7，USART1 TX DMA 使用 DMA0 CH6，均为 <span class="inline-code">DMA_SUBPERI4</span>；PA1 为 RS485 DE，低电平接收、高电平发送。</div>
+        <div id="uart-init-flow" data-lecture-init-anchor="uart"></div>
         <div class="code-container"><div class="code-header"><span>HardWare/USART/USART.h · 引脚和默认参数</span><button class="copy-btn" data-target="current-usart-header">复制代码</button></div><pre><code id="current-usart-header">#define USART0_BAUDRATE_DEFAULT 115200U
 
 #define USART0_GPIO_PORT GPIOA
@@ -252,6 +248,7 @@ static void usart0_dma_tx_init(void)
     <section id="dma" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">第四步：当前工程的 USART0 TX DMA</h2><p class="section-lead">当前工程先实现 DMA 发送：CPU 提供待发送缓冲区和长度，DMA1 CH7 自动把内存中的 8 位数据搬到 USART0 数据寄存器；发送完成后，驱动还要确认 USART0 的 TC 标志，才能认为最后一位已经发出。</p>
         <div class="flow"><div class="flow-box">APP My_Printf</div><div class="flow-arrow">→</div><div class="flow-box">USART0_DMA_Send</div><div class="flow-arrow">→</div><div class="flow-box">DMA1 CH7</div><div class="flow-arrow">→</div><div class="flow-box">USART0 DATA</div><div class="flow-arrow">→</div><div class="flow-box">PA9 TX</div></div>
+        <div id="uart-source-flow" data-lecture-anchor="uart"></div>
         <div class="code-container"><div class="code-header"><span>HardWare/USART/USART.c · 启动一次 TX DMA</span><button class="copy-btn" data-target="uart-dma-send">复制代码</button></div><pre><code id="uart-dma-send">uint8_t USART0_DMA_Send(const uint8_t *data, uint16_t length)
 {
     if ((data == 0) || (length == 0U))
@@ -292,7 +289,7 @@ static void usart0_dma_tx_init(void)
         return 0U;
     }
 
-    return USART0_DMA_Send((const uint8_t *)string,
+        return USART0_DMA_Send((const uint8_t *)string,
                            (uint16_t)length);
 }
 
@@ -300,7 +297,7 @@ void Uart_Task(void)
 {
     My_Printf("Hello world!");
 }</code></pre></div>
-        <div class="callout"><strong>关键边界</strong>DMA 发送是非阻塞启动接口：返回 1 表示本次发送已启动，返回 0 表示参数无效或 DMA 正忙。调用者必须保证字符串缓冲区在发送完成前保持有效；需要等待时调用 <span class="inline-code">APP_UART_WaitSendDone()</span>，当前工程尚未加入 RX DMA 或串口中断。</div>
+        <div class="callout"><strong>关键边界</strong>DMA 发送是非阻塞启动接口：返回 1 表示本次发送已启动，返回 0 表示参数无效或 DMA 正忙。调用者必须保证字符串缓冲区在发送完成前保持有效；需要等待时直接调用硬件层的 <span class="inline-code">USART0_DMA_Wait()</span>，当前工程尚未加入 RX DMA 或串口中断。</div>
     </div></section>
 
     <section id="rs485" class="section" data-reveal><div class="section-card">
@@ -434,24 +431,28 @@ void USART1_DMA_Wait(void)
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第六步：APP 层如何调用 USART0 与 RS485</h2><p class="section-lead">当前工程遵循“硬件层负责搬运，APP 层负责调用”的分层方式。<span class="inline-code">My_Printf()</span> 包装 USART0 TX DMA，<span class="inline-code">RS485_SendBytes()</span> 和 <span class="inline-code">RS485_Printf()</span> 包装 USART1 TX DMA；APP 层不直接操作 DMA 寄存器和 PA1 DE。</p>
-        <div class="code-container"><div class="code-header"><span>Function/APP_UART.c · USART0 发送状态接口</span><button class="copy-btn" data-target="my-printf">复制代码</button></div><pre><code id="my-printf">uint8_t APP_UART_IsSending(void)
+        <h2 class="section-title">第六步：APP 层如何调用 USART0 与 RS485</h2><p class="section-lead">当前工程遵循“硬件层负责搬运，APP 层负责用户运行逻辑”的分层方式。<span class="inline-code">My_Printf()</span> 负责 USART0 字符串检查，<span class="inline-code">RS485_Printf()</span> 负责 RS485 字符串检查；真正的 DMA 发送、忙状态和等待接口直接复用 <span class="inline-code">USART0_DMA_*</span> 与 <span class="inline-code">USART1_DMA_*</span> 硬件函数。</p>
+        <div class="code-container"><div class="code-header"><span>Function/APP_UART.c · USART0 字符串任务</span><button class="copy-btn" data-target="my-printf">复制代码</button></div><pre><code id="my-printf">uint8_t My_Printf(const char *string)
 {
-    return USART0_DMA_IsBusy();
-}
+    uint32_t length;
 
-void APP_UART_WaitSendDone(void)
-{
-    USART0_DMA_Wait();
+    if (string == 0)
+    {
+        return 0U;
+    }
+
+    length = (uint32_t)strlen(string);
+    if ((length == 0U) || (length &gt; 0xFFFFU))
+    {
+        return 0U;
+    }
+
+    return USART0_DMA_Send((const uint8_t *)string,
+                           (uint16_t)length);
 }</code></pre></div>
         <div class="code-container"><div class="code-header"><span>Function/APP_RS485.c · 当前 RS485 发送封装</span><button class="copy-btn" data-target="rs485-app-code">复制代码</button></div><pre><code id="rs485-app-code">#include "APP_RS485.h"
 
 #include &lt;string.h&gt;
-
-uint8_t RS485_SendBytes(const uint8_t *data, uint16_t length)
-{
-    return USART1_DMA_Send(data, length);
-}
 
 uint8_t RS485_Printf(const char *string)
 {
@@ -468,17 +469,7 @@ uint8_t RS485_Printf(const char *string)
         return 0U;
     }
 
-    return RS485_SendBytes((const uint8_t *)string, (uint16_t)length);
-}
-
-uint8_t APP_RS485_IsSending(void)
-{
-    return USART1_DMA_IsBusy();
-}
-
-void APP_RS485_WaitSendDone(void)
-{
-    USART1_DMA_Wait();
+    return USART1_DMA_Send((const uint8_t *)string, (uint16_t)length);
 }
 
 void RS485_Task(void)
@@ -497,8 +488,8 @@ void Uart_Task(void)
 {
     My_Printf("Hello world!");
 }</code></pre></div>
-        <div class="trace"><div class="trace-item"><div><h3>硬件层</h3><p><span class="inline-code">USART0_DMA_Send()</span> 使用 DMA1 CH7；<span class="inline-code">USART1_DMA_Send()</span> 使用 DMA0 CH6，并由硬件层统一控制 PA1 DE。</p></div></div><div class="trace-item"><div><h3>APP 层</h3><p><span class="inline-code">My_Printf()</span>、<span class="inline-code">RS485_SendBytes()</span> 和 <span class="inline-code">RS485_Printf()</span> 只组织用户要发送的字符串或二进制数据，不直接访问 DMA 寄存器。</p></div></div><div class="trace-item"><div><h3>调度层</h3><p><span class="inline-code">Function.c</span> 当前任务表注册的是 <span class="inline-code">Uart_Task()</span>；<span class="inline-code">RS485_Task()</span> 已在 APP_RS485.c 中定义，但当前尚未加入调度表。</p></div></div></div>
-        <div class="callout"><strong>应用层边界</strong><span class="inline-code">APP_UART_IsSending()</span>、<span class="inline-code">APP_RS485_IsSending()</span> 用于查询发送状态；对应的 <span class="inline-code">WaitSendDone()</span> 会阻塞等待 DMA 完成。非阻塞发送期间，调用方必须保证数据缓冲区有效且不被修改。</div>
+        <div class="trace"><div class="trace-item"><div><h3>硬件层</h3><p><span class="inline-code">USART0_DMA_Send()</span> 使用 DMA1 CH7；<span class="inline-code">USART1_DMA_Send()</span> 使用 DMA0 CH6，并由硬件层统一控制 PA1 DE。</p></div></div><div class="trace-item"><div><h3>APP 层</h3><p><span class="inline-code">My_Printf()</span> 和 <span class="inline-code">RS485_Printf()</span> 只负责字符串参数检查和用户任务组织；二进制发送、忙状态查询和等待完成直接使用硬件层接口。</p></div></div><div class="trace-item"><div><h3>调度层</h3><p><span class="inline-code">Function.c</span> 当前任务表注册的是 <span class="inline-code">Uart_Task()</span>；<span class="inline-code">RS485_Task()</span> 已在 APP_RS485.c 中定义，但当前尚未加入调度表。</p></div></div></div>
+        <div class="callout"><strong>应用层边界</strong>发送状态直接调用 <span class="inline-code">USART0_DMA_IsBusy()</span> 或 <span class="inline-code">USART1_DMA_IsBusy()</span>；等待完成直接调用对应的 <span class="inline-code">USART*_DMA_Wait()</span>。非阻塞发送期间，调用方必须保证数据缓冲区有效且不被修改。</div>
     </div></section>
 
     <section id="protocol" class="section" data-reveal><div class="section-card">
@@ -543,7 +534,7 @@ static uint8_t uart_ring_put(uint8_t byte)
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
-        <div class="debug-list"><div class="debug-item"><strong>串口乱码</strong><span>检查 PA9/PA10 或 PA2/PA3 连接、共地、115200 波特率、8N1 帧格式和 AF7 复用配置。</span></div><div class="debug-item"><strong>DMA 发送失败</strong><span>检查 <span class="inline-code">My_Printf()</span>、<span class="inline-code">RS485_SendBytes()</span> 返回值和对应的忙状态接口；返回 0 可能表示参数无效或上一次 DMA 尚未完成。</span></div><div class="debug-item"><strong>RS485 方向错误</strong><span>检查 PA1 是否在发送期间为高电平、发送完成后为低电平；释放 DE 必须等待 DMA FTF 和 USART1 TC。</span></div><div class="debug-item"><strong>DMA 发送内容异常</strong><span>检查发送缓冲区是否在 DMA 完成前被修改或释放；DMA 不会复制调用者的字符串。</span></div><div class="debug-item"><strong>接收不到字节</strong><span>检查 PA10 或 PA3 是否连接对方 TX，并确认 <span class="inline-code">USART0_ReadByte()</span> 返回 1 后再读取输出参数。</span></div></div>
+        <div class="debug-list"><div class="debug-item"><strong>串口乱码</strong><span>检查 PA9/PA10 或 PA2/PA3 连接、共地、115200 波特率、8N1 帧格式和 AF7 复用配置。</span></div><div class="debug-item"><strong>DMA 发送失败</strong><span>检查 <span class="inline-code">My_Printf()</span>、<span class="inline-code">RS485_Printf()</span> 或底层 <span class="inline-code">USART1_DMA_Send()</span> 返回值；返回 0 可能表示参数无效或上一次 DMA 尚未完成。</span></div><div class="debug-item"><strong>RS485 方向错误</strong><span>检查 PA1 是否在发送期间为高电平、发送完成后为低电平；释放 DE 必须等待 DMA FTF 和 USART1 TC。</span></div><div class="debug-item"><strong>DMA 发送内容异常</strong><span>检查发送缓冲区是否在 DMA 完成前被修改或释放；DMA 不会复制调用者的字符串。</span></div><div class="debug-item"><strong>接收不到字节</strong><span>检查 PA10 或 PA3 是否连接对方 TX，并确认 <span class="inline-code">USART0_ReadByte()</span> 返回 1 后再读取输出参数。</span></div></div>
         <div class="exercise-board" style="margin-top:20px"><h3>实验：验证 USART0 与 USART1/RS485 TX DMA</h3><ol><li>用串口助手连接 PA9/PA10 对应的 USB 转串口，确认 115200、8N1。</li><li>观察 <span class="inline-code">Uart_Task()</span> 每 1000 ms 通过 <span class="inline-code">My_Printf()</span> 发送一次 <span class="inline-code">Hello world!</span>。</li><li>调用 <span class="inline-code">RS485_Printf("Hello world!")</span>，用逻辑分析仪同时观察 PA1 和 PA2：发送期间 PA1 应为高电平，完成后回到低电平。</li><li>连续发起多次 DMA 发送，记录忙状态和返回值，理解“忙时拒绝启动”和缓冲区生命周期。</li><li>如需验证 USART0 接收，把外部 TX 接到 PA10；USART1 RX DMA 和协议接收尚未实现。</li></ol></div>
         <div class="quiz"><h3>自测：为什么 TX DMA 发送接口要返回忙状态？</h3><button class="quiz-option">A. DMA 发送期间不能覆盖仍在使用的调用者缓冲区</button><button class="quiz-option">B. DMA 忙时 USART0 会自动关闭 GPIOA</button><button class="quiz-option">C. DMA 只允许发送固定长度的字符串</button><div class="quiz-answer">答案：A。当前驱动不复制字符串，必须等待上一次 DMA 搬运和 USART0 的 TC 完成后，才能安全复用缓冲区。</div></div>
         <div class="callout success"><strong>本课完成标准</strong>能够根据当前 APP_V1 代码解释 USART0 的 PA9/PA10 初始化、USART1/RS485 的 PA2/PA3/PA1 映射、双路 TX DMA、RS485 DE 时序、APP_UART/APP_RS485 包装和任务调度边界。</div>

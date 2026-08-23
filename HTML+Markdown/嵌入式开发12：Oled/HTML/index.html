@@ -41,7 +41,7 @@
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">主线第 06 课 · 总线与显示</p>
         <h2>OLED 显示不是调用一个字符串函数，而是把像素写入 MCU 缓存，再按 I²C 时序送进 SSD1306 的 GDDRAM。</h2>
-        <p>本课参考 <span class="inline-code">081501/APP/Driver/OLED/OLED.h</span>、<span class="inline-code">OLED.c</span> 和 <span class="inline-code">OLEDfont.h</span>。当前工程由 <span class="inline-code">HardWare/OLED</span> 提供底层接口，再由 <span class="inline-code">Function/APP_OLED.c</span> 提供 <span class="inline-code">APP_OLED_Init()</span>、<span class="inline-code">APP_OLED_ShowLine8()</span>、<span class="inline-code">APP_OLED_ShowLine16()</span>、<span class="inline-code">APP_OLED_ShowNumber()</span> 和 <span class="inline-code">APP_OLED_Refresh()</span> 等应用封装。</p>
+        <p>本课参考 <span class="inline-code">081501/APP/Driver/OLED/OLED.h</span>、<span class="inline-code">OLED.c</span> 和 <span class="inline-code">OLEDfont.h</span>。当前工程由 <span class="inline-code">HardWare/OLED</span> 提供底层接口，再由 <span class="inline-code">Function/APP_OLED.c</span> 提供启动画面、行文本格式化、数字坐标检查等真正的应用逻辑；清屏和刷新直接调用底层 <span class="inline-code">OLED_Clear()</span>、<span class="inline-code">OLED_Refresh()</span>，不再增加重复转发。</p>
     </div></section>
 
     <section id="from-zero" class="section" data-reveal><div class="section-card">
@@ -334,7 +334,7 @@ void APP_OLED_ShowLine8(uint8_t row, const char *text)
     APP_OLED_CopyLine(line, 21U, text);
     OLED_ShowString(0U, (u8)(row * 8U), (u8 *)line, 8U);
 }</code></pre></div>
-        <div class="source-map"><span>字库：OLEDfont.h</span><span>缓存：OLED_GRAM</span><span>硬件：OLED_ShowString</span><span>应用：APP_OLED_ShowLine8/16</span><span>提交：APP_OLED_Refresh</span></div>
+        <div class="source-map"><span>字库：OLEDfont.h</span><span>缓存：OLED_GRAM</span><span>硬件：OLED_ShowString</span><span>应用：APP_OLED_ShowLine8/16</span><span>提交：OLED_Refresh</span></div>
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
@@ -356,23 +356,23 @@ void APP_OLED_ShowLine8(uint8_t row, const char *text)
         <div class="code-container"><div class="code-header"><span>APP/User/main.c · 当前工程的应用调用方式</span><button class="copy-btn" data-target="oled-main-app">复制代码</button></div><pre><code id="oled-main-app">System_Init();
 
 /* System_Init() 内部已经调用 APP_OLED_Init() */
-APP_OLED_Clear();
+OLED_Clear();
 APP_OLED_ShowLine8(0U, "KEY / ADC / RS485");
 APP_OLED_ShowLine8(1U, "SYSTEM READY");
 APP_OLED_ShowNumber(0U, 16U, 123U, 3U, 8U);
-APP_OLED_Refresh();
+OLED_Refresh();
 
 /* 页面内容发生变化时再更新，避免每个 1 ms 周期整屏刷新 */
 APP_OLED_ShowLine16(0U, "GD32 CIMC");
 APP_OLED_ShowLine16(1U, "RUNNING");
-APP_OLED_Refresh();</code></pre></div>
-        <div class="callout warning"><strong>显示不是实时中断工作</strong>一帧画面需要多次 GPIO 翻转和字节发送，不能把整屏刷新放进 KEY/UART 的 ISR 中。中断只设置标志，显示任务再调用 APP_OLED 的按行接口并统一刷新；当前工程暂不擅自增加 OLED 调度任务。</div>
+OLED_Refresh();</code></pre></div>
+        <div class="callout warning"><strong>显示不是实时中断工作</strong>一帧画面需要多次 GPIO 翻转和字节发送，不能把整屏刷新放进 KEY/UART 的 ISR 中。中断只设置标志，显示任务再调用 APP_OLED 的按行接口，最后直接调用底层 <span class="inline-code">OLED_Refresh()</span>；当前工程暂不擅自增加 OLED 调度任务。</div>
     </div></section>
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
         <div class="debug-list"><div class="debug-item"><strong>全黑</strong><span>检查 PB8/PB9、上拉、电源、I²C 地址、OLED_Init 初始化命令和显示开启命令。</span></div><div class="debug-item"><strong>乱码/花屏</strong><span>检查 START/STOP、ACK、命令/数据控制字节、页地址和字节发送顺序。</span></div><div class="debug-item"><strong>缓存变了但屏幕不变</strong><span>确认是否调用 <span class="inline-code">OLED_Refresh()</span>，以及刷新任务是否真正运行。</span></div><div class="debug-item"><strong>显示撕裂</strong><span>避免在画面写入一半时刷新，可以先完成 GRAM，再统一提交。</span></div></div>
-        <div class="exercise-board" style="margin-top:20px"><h3>实验：从 APP 启动画面到应用页面</h3><ol><li>调用 <span class="inline-code">APP_OLED_Init()</span>，确认屏幕显示 <span class="inline-code">GD32 CIMC</span> 和 <span class="inline-code">OLED READY</span>。</li><li>用逻辑分析仪观察底层 <span class="inline-code">I2C_Start()</span>、地址、控制字节、数据和 STOP。</li><li>使用 <span class="inline-code">APP_OLED_ShowLine8()</span> 显示 4 行短文本，使用 <span class="inline-code">APP_OLED_ShowLine16()</span> 显示 2 行大字体文本。</li><li>调用多个显示接口后只执行一次 <span class="inline-code">APP_OLED_Refresh()</span>，观察总线占用和画面完整性。</li></ol></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：从 APP 启动画面到应用页面</h3><ol><li>调用 <span class="inline-code">APP_OLED_Init()</span>，确认屏幕显示 <span class="inline-code">GD32 CIMC</span> 和 <span class="inline-code">OLED READY</span>。</li><li>用逻辑分析仪观察底层 <span class="inline-code">I2C_Start()</span>、地址、控制字节、数据和 STOP。</li><li>使用 <span class="inline-code">APP_OLED_ShowLine8()</span> 显示 4 行短文本，使用 <span class="inline-code">APP_OLED_ShowLine16()</span> 显示 2 行大字体文本。</li><li>调用多个显示接口后只执行一次底层 <span class="inline-code">OLED_Refresh()</span>，观察总线占用和画面完整性。</li></ol></div>
         <div class="quiz"><h3>自测：为什么 OLED_ShowString() 后屏幕可能仍然没有变化？</h3><button class="quiz-option">A. 因为它只修改 OLED_GRAM，还没有执行 OLED_Refresh()</button><button class="quiz-option">B. 因为字符串不能显示在 OLED 上</button><button class="quiz-option">C. 因为 I²C 不支持数据模式</button><div class="quiz-answer">答案：A。显示 API 先把字模写入 MCU 缓存，统一刷新函数才会通过 I²C 把缓存发送到 SSD1306。</div></div>
         <div class="callout success"><strong>本课完成标准</strong>能够从 PB8/PB9 波形追踪到 SSD1306 命令和 GDDRAM 页地址，并解释 <span class="inline-code">OLED_GRAM</span>、<span class="inline-code">OLED_ShowString()</span>、<span class="inline-code">OLED_Refresh()</span> 与 <span class="inline-code">APP_OLED_ShowLine8/16()</span> 的分层关系。</div>
     </div></section>

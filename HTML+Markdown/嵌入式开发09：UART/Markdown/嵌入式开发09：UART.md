@@ -20,13 +20,13 @@ UART 最适合用传送带来理解：发送端把一个字节拆成一小段一
 
 ### 从 `printf` 到电线经过的五层
 
-1. **格式化层**：`my_printf(USART0, "ADC=%u\r\n", value)` 把数字变成字符序列，放入临时缓冲区。
-2. **发送层**：逐字节等待 `USART_FLAG_TBE`，把字符写入 USART 数据寄存器。
+1. **字符串层**：`My_Printf("ADC=...")` 检查字符串长度并启动 USART0 TX DMA。
+2. **发送层**：`USART0_DMA_Send()` 把 RAM 中的字节交给 USART0 TX DMA。
 3. **串行器**：USART 外设自动补起始位、停止位，并按波特率移出每一位。
 4. **接收层**：对方 USART 还原字节，CPU、中断或 DMA 把字节放入 RAM。
 5. **应用层**：任务根据帧头、长度、命令和 CRC 判断这批字节是否是一条完整消息。
 
-`my_printf()` 面向指定 USART 外设，适合调试口或普通串口输出；它在格式化后直接逐字节发送。`RS485_Printf()` 则先格式化，再交给 `RS485_SendBytes()`，后者还要负责把方向脚切到发送、等待最后一位真正离开移位寄存器、再切回接收。因此二者都能打印字符串，但 RS485 多了一层半双工方向管理。工程中的定义名是大小写敏感的 `RS485_Printf`，不能写成不存在的 `rs485_printf`。
+`My_Printf()` 面向 USART0 字符串发送，检查长度后直接调用 `USART0_DMA_Send()`。`RS485_Printf()` 以同样方式检查字符串，再直接调用 `USART1_DMA_Send()`；RS485 的 PA1 方向切换、DMA 完成和 USART1 TC 等动作由硬件层完成。工程中的定义名是大小写敏感的 `RS485_Printf`，不能写成不存在的 `rs485_printf`。
 
 `TBE` 变为 1 只表示发送数据寄存器可以接收下一个字节，最后一个字节可能仍在移位寄存器中发送；`TC` 才表示最后一个停止位已经发出。普通 UART 连续输出时差异不明显，RS485 若过早释放发送方向，则可能截断尾部。
 
@@ -36,10 +36,9 @@ UART 最适合用传送带来理解：发送端把一个字节拆成一小段一
 
 ## 2. 081501 硬件映射
 
-- USART0：PA9 TX、PA10 RX，DMA1 通道 5 接收。
+- USART0：PA9 TX、PA10 RX，USART0 TX 使用 DMA1 CH7；当前接收使用轮询。
 - USART1：PA2 TX、PA3 RX，PA1 控制 RS485 方向。
-- TIMER6：辅助 RS485 帧间 T3.5 判断。
-- 关键定义：`USART0_Init()`、`USART0_IRQHandler()`、`USART0_ReadFrame()`、`RS485_Task()`、`RS485_SendBytes()`、`RS485_Printf()`。
+- 关键定义：`USART0_Init()`、`USART0_ReadByte()`、`USART0_DMA_Send()`、`USART1_Init()`、`USART1_DMA_Send()`、`RS485_Task()`、`RS485_Printf()`。
 
 ## 3. 接收方式
 
@@ -70,7 +69,7 @@ int my_printf(uint32_t usart_periph, const char *format, ...);
 int RS485_Printf(const char *format, ...);
 ```
 
-`my_printf()` 用 `vsnprintf()` 格式化到缓冲区，再逐字节发送到指定 USART；`RS485_Printf()` 格式化后调用 `RS485_SendBytes()`，由后者负责方向切换和发送完成。真实工程函数名是 `RS485_Printf`，大小写必须保持一致。
+`My_Printf()` 和 `RS485_Printf()` 当前都接收一个已经准备好的字符串，不是可变参数格式化函数。前者直接调用 `USART0_DMA_Send()`，后者直接调用 `USART1_DMA_Send()`；发送忙状态和等待完成分别直接使用 `USART0_DMA_IsBusy()`、`USART0_DMA_Wait()`、`USART1_DMA_IsBusy()`、`USART1_DMA_Wait()`，工程不再增加同义 APP 转发函数。真实工程函数名是 `RS485_Printf`，大小写必须保持一致。
 
 应用层中，`main.c` 调用 `System_Init()`、循环调用 `led_disp(ucLed)` 和 `UsrFunction()`；按键事件、协议回复、参数保存和错误提示都可以调用 `RS485_Printf()`。底层驱动不负责决定输出文案。
 

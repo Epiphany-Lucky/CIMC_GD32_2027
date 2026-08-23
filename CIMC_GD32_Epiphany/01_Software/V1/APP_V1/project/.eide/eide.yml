@@ -22,6 +22,7 @@ virtualFolder:
         - path: ../HardWare/ADC/ADC.c
         - path: ../HardWare/DAC/DAC.c
         - path: ../HardWare/OLED/OLED.c
+        - path: ../HardWare/FLASH/FLASH.c
       folders: []
     - name: Protocol
       files: []
@@ -34,7 +35,6 @@ virtualFolder:
         - path: ../Function/APP_UART.c
         - path: ../Function/APP_RS485.c
         - path: ../Function/APP_ADC.c
-        - path: ../Function/APP_DAC.c
         - path: ../Function/APP_FLASH.c
         - path: ../Function/APP_OLED.c
       folders: []
@@ -117,6 +117,7 @@ targets:
         - ../HardWare/ADC
         - ../HardWare/DAC
         - ../HardWare/OLED
+        - ../HardWare/FLASH
       libList: []
     excludeList: []
     settings:

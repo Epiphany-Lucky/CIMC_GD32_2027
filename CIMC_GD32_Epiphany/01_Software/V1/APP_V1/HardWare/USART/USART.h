@@ -4,6 +4,7 @@
 #include "HeaderFiles.h"
 
 #define USART0_BAUDRATE_DEFAULT 115200U
+#define USART_RX_BUFFER_SIZE    128U
 
 #define USART0_GPIO_PORT GPIOA
 #define USART0_GPIO_AF   GPIO_AF_7
@@ -23,7 +24,7 @@
 #define RS485_DE_PORT GPIOA
 #define RS485_DE_PIN  GPIO_PIN_1
 
-/* Initialize USART0: PA9 is TX, PA10 is RX, AF7, 8-N-1. */
+/* 初始化 USART0：PA9 为 TX，PA10 为 RX，复用 AF7，格式为 8-N-1。 */
 void USART0_Init(uint32_t baudrate);
 
 /* 初始化 USART1：PA2 为发送，PA3 为接收，复用 AF7，格式为 8-N-1。 */
@@ -38,10 +39,19 @@ uint8_t USART1_DMA_Send(const uint8_t *data, uint16_t length);
 uint8_t USART1_DMA_IsBusy(void);
 void USART1_DMA_Wait(void);
 
-/* Polling transmit and non-blocking polling receive interfaces. */
+/* 轮询发送接口，以及由接收中断缓存支撑的非阻塞读取接口。 */
 void USART0_SendByte(uint8_t data);
 void USART0_SendString(const char *string);
 uint8_t USART0_ReadByte(uint8_t *data);
+uint8_t USART0_RxOverflowed(void);
+void USART0_RxClearOverflow(void);
+
+/* USART1/RS485 接收接口：数据由 RBNE 中断写入软件环形缓存。 */
+void USART1_SendByte(uint8_t data);
+void USART1_SendString(const char *string);
+uint8_t USART1_ReadByte(uint8_t *data);
+uint8_t USART1_RxOverflowed(void);
+void USART1_RxClearOverflow(void);
 
 /* USART0 TX DMA interfaces. */
 uint8_t USART0_DMA_Send(const uint8_t *data, uint16_t length);

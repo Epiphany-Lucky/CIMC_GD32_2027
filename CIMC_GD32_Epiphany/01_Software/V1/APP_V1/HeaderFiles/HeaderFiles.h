@@ -19,6 +19,7 @@
 #include "ADC.h"           // 板载 ADC0/PC0 与 DAC 回读 ADC1/PC1
 #include "DAC.h"           // DAC0_OUT0
 #include "OLED.h"          // OLED
+#include "FLASH.h"         // 外部 GD25Q40E SPI Flash
 
 
 #include "APP_KEY.h"
@@ -26,8 +27,8 @@
 #include "APP_UART.h"
 #include "APP_RS485.h"
 #include "APP_ADC.h"
-#include "APP_DAC.h"
 #include "APP_OLED.h"
+#include "APP_FLASH.h"
 
 #endif
 

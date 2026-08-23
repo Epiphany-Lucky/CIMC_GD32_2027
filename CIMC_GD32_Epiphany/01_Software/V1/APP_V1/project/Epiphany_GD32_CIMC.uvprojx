@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_STDPERIPH_DRIVER,GD32F470</Define>
               <Undefine></Undefine>
-              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\HardWare\USART;..\HardWare\ADC;..\HardWare\DAC;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
+              <IncludePath>..\CMSIS;..\Startup;..\Library\GD32F4xx_standard_peripheral\Include;..\User;..\HeaderFiles;..\Function;..\HardWare\LED;..\HardWare\KEY;..\HardWare\USART;..\HardWare\ADC;..\HardWare\DAC;..\HardWare\OLED;..\HardWare\FLASH;..\CMSIS\GD\GD32F4xx\Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -429,6 +429,16 @@
               <FileType>1</FileType>
               <FilePath>..\HardWare\DAC\DAC.c</FilePath>
             </File>
+            <File>
+              <FileName>FLASH.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\FLASH\FLASH.c</FilePath>
+            </File>
+            <File>
+              <FileName>OLED.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HardWare\OLED\OLED.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -468,9 +478,14 @@
               <FilePath>..\Function\APP_ADC.c</FilePath>
             </File>
             <File>
-              <FileName>APP_DAC.c</FileName>
+              <FileName>APP_FLASH.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Function\APP_DAC.c</FilePath>
+              <FilePath>..\Function\APP_FLASH.c</FilePath>
+            </File>
+            <File>
+              <FileName>APP_OLED.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Function\APP_OLED.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -116,9 +116,9 @@ button { font: inherit; }
 .top-nav .nav-inner { display: flex; align-items: center; gap: 18px; max-width: var(--max-width); margin: 0 auto; }
 .nav-brand { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; padding-left: 18px; color: var(--dark-color); font-size: .86rem; font-weight: 750; letter-spacing: .04em; white-space: nowrap; }
 .nav-brand .brand-mark { display: inline-grid; width: 28px; height: 28px; place-items: center; border-radius: 9px; color: #fff; background: linear-gradient(135deg, var(--primary-color), var(--secondary-color)); box-shadow: 0 4px 12px rgba(0, 122, 255, .22); font-size: .7rem; }
-.top-nav ul { display: flex; flex: 1; gap: 2px; justify-content: center; overflow-x: auto; margin: 0; padding: 0 14px; list-style: none; scrollbar-width: none; }
+.top-nav ul { display: flex; flex: 1 1 0; min-width: 0; flex-wrap: wrap; gap: 2px; align-items: center; justify-content: flex-start; overflow: visible; margin: 0; padding: 0 14px; list-style: none; scrollbar-width: none; }
 .top-nav ul::-webkit-scrollbar { display: none; }
-.top-nav a { position: relative; display: block; padding: 15px 17px 13px; color: var(--dark-color); border-bottom: 2px solid transparent; text-decoration: none; white-space: nowrap; font-size: .9rem; font-weight: 550; transition: var(--transition); }
+.top-nav a { position: relative; display: block; padding: 15px 17px 13px; color: var(--dark-color); border-bottom: 2px solid transparent; text-align: center; text-decoration: none; white-space: normal; font-size: .9rem; font-weight: 550; line-height: 1.35; transition: var(--transition); }
 .top-nav a::after { position: absolute; right: 16px; bottom: -1px; left: 16px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--primary-color), var(--secondary-color)); content: ""; opacity: 0; transform: scaleX(.3); transition: var(--transition); }
 .top-nav a:hover, .top-nav a.active { color: var(--primary-color); }
 .top-nav a:hover::after, .top-nav a.active::after { opacity: 1; transform: scaleX(1); }

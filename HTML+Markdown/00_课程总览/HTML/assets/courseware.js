@@ -132,11 +132,12 @@
         const sections = links.map((link) => $(link.getAttribute("href"))).filter(Boolean);
         if (!links.length || !sections.length) return;
 
+        const getDocumentTop = (element) => element.getBoundingClientRect().top + window.scrollY;
         const markActive = () => {
             const checkpoint = window.scrollY + 140;
             let current = sections[0];
             sections.forEach((section) => {
-                if (section.offsetTop <= checkpoint) current = section;
+                if (getDocumentTop(section) <= checkpoint) current = section;
             });
             links.forEach((link) => link.classList.toggle("active", link.getAttribute("href") === `#${current.id}`));
         };

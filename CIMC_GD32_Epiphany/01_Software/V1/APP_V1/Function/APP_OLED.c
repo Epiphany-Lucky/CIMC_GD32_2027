@@ -38,11 +38,6 @@ void APP_OLED_Init(void)
     OLED_Refresh();
 }
 
-void APP_OLED_Clear(void)
-{
-    OLED_Clear();
-}
-
 void APP_OLED_ShowLine8(uint8_t row, const char *text)
 {
     char line[APP_OLED_LINE8_CHAR_COUNT + 1U];
@@ -107,9 +102,4 @@ void APP_OLED_ShowNumber(uint8_t x,
     }
 
     OLED_ShowNum((u8)x, (u8)y, (u32)value, (u8)digits, (u8)size);
-}
-
-void APP_OLED_Refresh(void)
-{
-    OLED_Refresh();
 }

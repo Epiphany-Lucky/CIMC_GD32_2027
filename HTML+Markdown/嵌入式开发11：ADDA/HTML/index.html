@@ -20,7 +20,7 @@
     <section id="goal" class="section" data-reveal><div class="hero-card">
         <p class="eyebrow">主线第 05 课 · 连续量与采样</p>
         <h2>ADC 不是“读一个电压函数”，而是完成采样、保持、量化、搬运和换算的一整条链。</h2>
-        <p>本课以当前 V1 工程为准：硬件层位于 <span class="inline-code">HardWare/ADC/ADC.c</span>、<span class="inline-code">HardWare/DAC/DAC.c</span>，应用层位于 <span class="inline-code">Function/APP_ADC.c</span>、<span class="inline-code">Function/APP_DAC.c</span>。核心接口是 <span class="inline-code">ADC_Init()</span>、<span class="inline-code">APP_ADC_GetPC0Voltage()</span>、<span class="inline-code">DAC_PA4_Init()</span>、<span class="inline-code">APP_DAC_SetValue()</span> 和 <span class="inline-code">APP_DAC_GetReadbackVoltage()</span>。</p>
+        <p>本课以当前 V1 工程为准：硬件层位于 <span class="inline-code">HardWare/ADC/ADC.c</span>、<span class="inline-code">HardWare/DAC/DAC.c</span>，应用层只保留 <span class="inline-code">Function/APP_ADC.c</span> 中的电压换算。核心接口是 <span class="inline-code">ADC_Init()</span>、<span class="inline-code">ADC_GetPC0Value()</span>、<span class="inline-code">APP_ADC_GetPC0Voltage()</span>、<span class="inline-code">DAC_PA4_Init()</span>、<span class="inline-code">DAC_PA4_SetValue()</span> 和 <span class="inline-code">ADC_GetDACReadbackValue()</span>；工程不再为这些底层接口增加重复的 DAC APP 转发层。</p>
     </div></section>
 
     <section id="from-zero" class="section" data-reveal><div class="section-card">
@@ -32,7 +32,7 @@
         <h3>2. 为什么公式中出现 4095 而不是 4096</h3>
         <p>12 位可以表示 4096 个不同的整数，但从最低编码 0 到最高编码 4095，最大编码是 4095。理想情况下，0 对应 0 V，4095 对应接近参考电压 Vref，因此常用换算是 <span class="inline-code">voltage = adc_code × Vref ÷ 4095</span>。这只是理想模型；参考电压误差、输入阻抗、采样时间、噪声和量化误差都会让结果偏离真实值，所以显示出来的 3.300 V 不等于实验室仪器意义上的绝对精确 3.300 V。</p>
         <h3>3. 触发器、DMA 和应用任务为什么要分开</h3>
-        <p>当前工程让 TIMER3 CH3 产生约 1 ms 的稳定触发：ADC0 采集板载 PC0，ADC1 只在 PA4 外接到 PC1 时承担 DAC 回读，再由 DMA 自动把结果搬到 RAM。硬件层只负责采样和搬运，<span class="inline-code">APP_ADC_GetPC0Voltage()</span> 负责板载 ADC 换算，<span class="inline-code">APP_DAC_GetReadbackVoltage()</span> 负责 DAC 回读换算；显示或 RS485 输出仍由后续用户函数决定。</p>
+        <p>当前工程让 TIMER3 CH3 产生约 1 ms 的稳定触发：ADC0 采集板载 PC0，ADC1 只在 PA4 外接到 PC1 时承担 DAC 回读，再由 DMA 自动把结果搬到 RAM。硬件层负责采样和搬运，<span class="inline-code">APP_ADC_GetPC0Voltage()</span> 负责板载 ADC 换算；DAC 回读则直接读取 <span class="inline-code">ADC_GetDACReadbackValue()</span>，再调用 <span class="inline-code">APP_ADC_CodeToVoltage()</span> 换算。显示或 RS485 输出仍由后续用户函数决定。</p>
         <h3>4. DAC 是“反向的量化器”，但它仍然不是理想电压源</h3>
         <p><span class="inline-code">DAC_PA4_SetValue()</span> 接收一个数字码，DAC 根据参考范围生成近似电压。改变数字码越快，输出波形变化越快；用查表数组连续送出一串码，就能合成正弦、三角或任意测试波形。但 DAC 输出仍有分辨率、建立时间、负载能力和噪声限制，若要驱动较大负载，还需要缓冲运放或后级电路。学习时应把“数字码正确”和“外部波形满足要求”分成两个验收点。</p>
         <div class="term-grid"><div class="term-card"><strong>Vref</strong><span>转换的参考电压，决定满量程对应多少伏特。</span></div><div class="term-card"><strong>采样率</strong><span>单位时间取得多少个样本，决定能观察多快的变化。</span></div><div class="term-card"><strong>量化误差</strong><span>连续电压被压到最近数字刻度时不可避免的离散误差。</span></div></div>
@@ -84,11 +84,11 @@
 ADC_Init();
 
 /* TIMER3_CH3 每约 1 ms 触发 ADC，DMA 自动更新硬件缓存 */
-uint16_t pc0_code = APP_ADC_GetPC0Value();
+ uint16_t pc0_code = ADC_GetPC0Value();
 float pc0_voltage = APP_ADC_GetPC0Voltage();
 /* 只有 PA4 已外接到 PC1 时，下面两个回读值才有物理意义 */
-uint16_t dac_readback_code = APP_DAC_GetReadbackValue();
-float dac_readback_voltage = APP_DAC_GetReadbackVoltage();
+ uint16_t dac_readback_code = ADC_GetDACReadbackValue();
+ float dac_readback_voltage = APP_ADC_CodeToVoltage(dac_readback_code);
 
 /* 读取函数不会启动新的软件转换，也不阻塞等待 EOC */</code></pre></div>
         <div class="grid grid-3"><article class="info-card"><h3>采样时间</h3><p>采样保持电容需要时间充电。信号源阻抗较大时，采样时间过短会导致读数偏低或不稳定。</p></article><article class="info-card"><h3>采样频率</h3><p>频率过低会漏掉变化，过高会增加 DMA 和处理压力。还要根据目标信号带宽考虑混叠。</p></article><article class="info-card"><h3>缓冲策略</h3><p>单值适合慢变化量；数组和半传输/满传输事件适合滤波、均值、FFT 等批处理。</p></article></div>
@@ -125,33 +125,25 @@ float APP_ADC_CodeToVoltage(uint16_t adc_code)
 
 float APP_ADC_GetPC0Voltage(void)
 {
-    return APP_ADC_CodeToVoltage(APP_ADC_GetPC0Value());
+     return APP_ADC_CodeToVoltage(ADC_GetPC0Value());
 }</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>Function/APP_DAC.c · DAC 回读换算</span><button class="copy-btn" data-target="dac-readback">复制代码</button></div><pre><code id="dac-readback">uint16_t APP_DAC_GetReadbackValue(void)
-{
-    return ADC_GetDACReadbackValue();
-}
-
-float APP_DAC_GetReadbackVoltage(void)
-{
-    return APP_ADC_CodeToVoltage(APP_DAC_GetReadbackValue());
-}
+        <div class="code-container"><div class="code-header"><span>应用任务 · 直接读取 DAC 回采并换算</span><button class="copy-btn" data-target="dac-readback">复制代码</button></div><pre><code id="dac-readback">uint16_t dac_readback_code = ADC_GetDACReadbackValue();
+float dac_readback_voltage = APP_ADC_CodeToVoltage(dac_readback_code);
 
 /* PA4 外接到 PC1 后，返回 DAC 回采的浮点伏特值 */</code></pre></div>
         <div class="callout warning"><strong>浮点换算的取舍</strong>当前接口返回 V 为单位的 <span class="inline-code">float</span>，调用方可以直接用于显示和控制；如果后续通信协议要求整数，再在协议层单独进行单位缩放。</div>
     </div></section>
 
     <section id="app" class="section" data-reveal><div class="section-card">
-        <h2 class="section-title">第六步：APP_ADC 与 APP_DAC 如何承接底层</h2><p class="section-lead">ADC/DAC 硬件层只负责外设寄存器、GPIO、DMA 和触发配置，应用层负责读取编码、单位换算和输出控制。当前工程没有把 ADC/DAC 业务任务强行塞进调度器。</p>
-        <div class="code-container"><div class="code-header"><span>Function/APP_ADC.h · 板载 ADC 应用接口</span><button class="copy-btn" data-target="adda-app-api">复制代码</button></div><pre><code id="adda-app-api">uint16_t APP_ADC_GetPC0Value(void);
-float APP_ADC_CodeToVoltage(uint16_t adc_code);
-float APP_ADC_GetPC0Voltage(void);</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>Function/APP_DAC.h · DAC 应用接口</span><button class="copy-btn" data-target="adda-app-task">复制代码</button></div><pre><code id="adda-app-task">void APP_DAC_SetValue(uint16_t value);
-uint16_t APP_DAC_GetValue(void);
-uint16_t APP_DAC_GetReadbackValue(void);
-float APP_DAC_GetReadbackVoltage(void);
+        <h2 class="section-title">第六步：应用代码如何复用 ADC/DAC 底层</h2><p class="section-lead">ADC/DAC 硬件层已经提供完整的寄存器、GPIO、DMA 和触发接口。应用层只保留真正有意义的单位换算，不再为每个底层函数机械增加一层同样的 APP 转发。</p>
+        <div class="code-container"><div class="code-header"><span>Function/APP_ADC.h · 板载 ADC 应用接口</span><button class="copy-btn" data-target="adda-app-api">复制代码</button></div><pre><code id="adda-app-api">float APP_ADC_CodeToVoltage(uint16_t adc_code);
+ float APP_ADC_GetPC0Voltage(void);</code></pre></div>
+        <div class="code-container"><div class="code-header"><span>HardWare/ADC/ADC.h 与 HardWare/DAC/DAC.h · 直接复用接口</span><button class="copy-btn" data-target="adda-app-task">复制代码</button></div><pre><code id="adda-app-task">uint16_t ADC_GetPC0Value(void);
+uint16_t ADC_GetDACReadbackValue(void);
+void DAC_PA4_SetValue(uint16_t value);
+uint16_t DAC_PA4_GetValue(void);
 
-/* 回读接口要求 PA4 外接到 PC1 */</code></pre></div>
+/* 回读前必须将 PA4 外接到 PC1 */</code></pre></div>
         <div class="code-container"><div class="code-header"><span>Function.c · 系统初始化调用</span><button class="copy-btn" data-target="adda-schedule">复制代码</button></div><pre><code id="adda-schedule">void System_Init(void)
 {
     systick_config();
@@ -160,8 +152,8 @@ float APP_DAC_GetReadbackVoltage(void);
     DAC_PA4_Init();
 }
 
-/* 后续用户任务可在 UsrFunction() 中读取 APP_ADC 或 APP_DAC 数据 */</code></pre></div>
-        <div class="callout"><strong>当前工程的边界</strong><span class="inline-code">APP_ADC_GetPC0Voltage()</span> 只负责板载 PC0 换算；<span class="inline-code">APP_DAC_SetValue()</span> 输出固定编码，<span class="inline-code">APP_DAC_GetValue()</span> 读取 DAC 当前输出编码，<span class="inline-code">APP_DAC_GetReadbackVoltage()</span> 读取 PA4→PC1 回采电压。OLED、RS485 和滤波业务由后续 APP 任务自行组合。</div>
+/* 后续用户任务可直接调用 ADC/DAC 硬件接口，或调用 APP_ADC 的电压换算 */</code></pre></div>
+        <div class="callout"><strong>当前工程的边界</strong><span class="inline-code">ADC_GetPC0Value()</span> 和 <span class="inline-code">ADC_GetDACReadbackValue()</span> 直接返回硬件层缓存；<span class="inline-code">APP_ADC_GetPC0Voltage()</span> 负责板载 PC0 换算；<span class="inline-code">DAC_PA4_SetValue()</span> 输出固定编码，<span class="inline-code">DAC_PA4_GetValue()</span> 读取 DAC 当前输出编码。OLED、RS485 和滤波业务由后续 APP 任务自行组合。</div>
     </div></section>
 
     <section id="dac" class="section" data-reveal><div class="section-card">
@@ -189,39 +181,25 @@ uint16_t DAC_PA4_GetValue(void)
 {
     return dac_output_value_get(DAC0, DAC_OUT0);
 }</code></pre></div>
-        <div class="code-container"><div class="code-header"><span>Function/APP_DAC.c · 输出与回读封装</span><button class="copy-btn" data-target="dac-lut">复制代码</button></div><pre><code id="dac-lut">void APP_DAC_SetValue(uint16_t value)
-{
-    DAC_PA4_SetValue(value);
-}
+        <div class="code-container"><div class="code-header"><span>应用任务 · 直接调用已有 DAC/ADC 接口</span><button class="copy-btn" data-target="dac-lut">复制代码</button></div><pre><code id="dac-lut">/* 输出 DAC 固定编码 */
+DAC_PA4_SetValue(2048U);
+uint16_t dac_code = DAC_PA4_GetValue();
 
-uint16_t APP_DAC_GetValue(void)
-{
-    return DAC_PA4_GetValue();
-}
-
-uint16_t APP_DAC_GetReadbackValue(void)
-{
-    return ADC_GetDACReadbackValue();
-}
-
-float APP_DAC_GetReadbackVoltage(void)
-{
-    return APP_ADC_CodeToVoltage(APP_DAC_GetReadbackValue());
-}
-
-/* 回读前必须将 PA4 外接到 PC1 */</code></pre></div>
+/* PA4 外接到 PC1 后读取回采 */
+uint16_t readback_code = ADC_GetDACReadbackValue();
+float readback_voltage = APP_ADC_CodeToVoltage(readback_code);</code></pre></div>
         <div class="callout"><strong>ADC 与 DAC 的共同模型</strong>板载 ADC 只采集 PC0；DAC 通过 PA4 输出固定编码，只有将 PA4 外接到 PC1 后，ADC1/DMA1 CH2 才提供 DAC 回读。当前 DAC 不占用 DMA，ADC 仍使用 DMA1 CH0/CH2。</div>
     </div></section>
 
     <section id="debug" class="section" data-reveal><div class="section-card">
         <h2 class="section-title">故障定位与实验验收</h2>
         <div class="debug-list"><div class="debug-item"><strong>ADC 一直为 0</strong><span>检查 GPIO 是否为模拟输入、ADC 时钟、通道号、触发源和 DMA 内存地址。</span></div><div class="debug-item"><strong>ADC 读数跳动</strong><span>检查输入源阻抗、采样时间、参考电压、地线和是否需要多点平均。</span></div><div class="debug-item"><strong>电压换算不准</strong><span>确认分母使用 4095、参考电压实测值、单位和是否需要校准。</span></div><div class="debug-item"><strong>DAC 波形不稳定</strong><span>检查任务调度抖动，改用定时器触发和 DMA；同时测量 PA4 实际波形。</span></div></div>
-        <div class="exercise-board" style="margin-top:20px"><h3>实验：板载 PC0 采样与 PA4→PC1 DAC 回采</h3><ol><li>上电后确认 <span class="inline-code">ADC_Init()</span> 和 <span class="inline-code">DAC_PA4_Init()</span> 已在 <span class="inline-code">System_Init()</span> 中调用。</li><li>改变板载电位器，读取 <span class="inline-code">APP_ADC_GetPC0Value()</span> 与 <span class="inline-code">APP_ADC_GetPC0Voltage()</span>。</li><li>调用 <span class="inline-code">APP_DAC_SetValue(2048U)</span>，用万用表测量 PA4 输出。</li><li>将 PA4 跳接到 PC1，再读取 <span class="inline-code">APP_DAC_GetReadbackValue()</span> 和 <span class="inline-code">APP_DAC_GetReadbackVoltage()</span>。</li><li>对照资源表确认 DMA1 CH0 用于板载 PC0，DMA1 CH2 仅用于 DAC 回读，未占用 USART0 的 DMA1 CH7 和 USART1 的 DMA0 CH6。</li></ol></div>
+        <div class="exercise-board" style="margin-top:20px"><h3>实验：板载 PC0 采样与 PA4→PC1 DAC 回采</h3><ol><li>上电后确认 <span class="inline-code">ADC_Init()</span> 和 <span class="inline-code">DAC_PA4_Init()</span> 已在 <span class="inline-code">System_Init()</span> 中调用。</li><li>改变板载电位器，直接读取 <span class="inline-code">ADC_GetPC0Value()</span>，或调用 <span class="inline-code">APP_ADC_GetPC0Voltage()</span> 获取伏特值。</li><li>调用已有的 <span class="inline-code">DAC_PA4_SetValue(2048U)</span>，用万用表测量 PA4 输出。</li><li>将 PA4 跳接到 PC1，再读取 <span class="inline-code">ADC_GetDACReadbackValue()</span>，并用 <span class="inline-code">APP_ADC_CodeToVoltage()</span> 换算。</li><li>对照资源表确认 DMA1 CH0 用于板载 PC0，DMA1 CH2 仅用于 DAC 回读，未占用 USART0 的 DMA1 CH7 和 USART1 的 DMA0 CH6。</li></ol></div>
         <div class="quiz"><h3>自测：12 位 ADC 的满量程编码为什么是 4095 而不是 4096？</h3><button class="quiz-option">A. 因为 0 也占用一个编码，最大编码是 2^12 - 1</button><button class="quiz-option">B. 因为 ADC 只有 4095 个电容</button><button class="quiz-option">C. 因为参考电压一定是 4095 V</button><div class="quiz-answer">答案：A。12 位可以表示 0～4095，共 4096 个离散编码；换算最大端点时使用 4095。</div></div>
-        <div class="callout success"><strong>本课完成标准</strong>能够从 TIMER3 CH3 触发、板载 PC0 ADC 采样、量化、DMA1 CH0 搬运追踪到 <span class="inline-code">APP_ADC_GetPC0Voltage()</span> 的伏特换算；连接 PA4→PC1 后，能够用 <span class="inline-code">APP_DAC_GetReadbackVoltage()</span> 读取 DAC 回采电压。</div>
+        <div class="callout success"><strong>本课完成标准</strong>能够从 TIMER3 CH3 触发、板载 PC0 ADC 采样、量化、DMA1 CH0 搬运追踪到 <span class="inline-code">APP_ADC_GetPC0Voltage()</span> 的伏特换算；连接 PA4→PC1 后，能够直接读取 <span class="inline-code">ADC_GetDACReadbackValue()</span> 并完成 DAC 回采电压换算。</div>
     </div></section>
 </main>
-<footer class="footer">嵌入式开发11 · AD / DA · 内容依据当前 APP_V1 的 HardWare/ADC、HardWare/DAC、APP_ADC 与 APP_DAC 整理</footer>
+<footer class="footer">嵌入式开发11 · AD / DA · 内容依据当前 APP_V1 的 HardWare/ADC、HardWare/DAC 与 APP_ADC 整理</footer>
 <script src="../../00_课程总览/HTML/assets/courseware.js"></script>
 <script src="../../00_课程总览/HTML/assets/lecture-guide.js"></script>
 </body>

@@ -4,7 +4,8 @@
     /*
      * 讲授级补充内容。
      * 这里不替代课程正文，只把教师上课时最需要的“怎么讲、怎么演示、怎么验收”
-     * 统一补到每一个页面的末尾。页面通过 body[data-lecture-id] 选择对应课程。
+     * 按页面锚点嵌入课程原本的讲解顺序；没有锚点时才在页面末尾兜底。页面通过
+     * body[data-lecture-id] 选择对应课程。
      */
     var guides = {
         overview: {
@@ -495,13 +496,13 @@
                 "能根据原理图确认 PC0 是板载 ADC 输入，PA4 是 DAC 输出，PC1 仅用于 PA4 外接回读。",
                 "能解释 ADC 分辨率、参考电压、采样时间和触发源。",
                 "能说明 TIMER3 CH3、DMA1 CH0/CH2 与 ADC 采样的关系，并避开 USART DMA 资源。",
-                "能使用 APP_ADC_GetPC0Voltage 和 APP_DAC_GetReadbackVoltage 获取 V 单位浮点结果。"
+                "能直接使用 DAC_PA4_SetValue 输出编码，并使用 ADC_GetDACReadbackValue 加 APP_ADC_CodeToVoltage 完成回读换算。"
             ],
             layers: [
                 { name: "模拟引脚与资源", talk: "先看原理图和资源表。板载 VR1 接 PC0/ADC0 通道10；PA4 是 DAC0_OUT0；只有把 PA4 外接到 PC1，ADC1 通道11 才能完成 DAC 回读。", code: ["PC0 → ADC0 channel 10 → 板载电位器", "PA4 → DAC0_OUT0 → 输出电压", "PA4 外接 PC1 → ADC1 channel 11 → DAC 回读", "PC1 不是第二个板载模拟输入"], check: "为什么不能直接说“PC1 就是板上第二个 ADC 接口”？" },
                 { name: "ADC 初始化结构体", talk: "底层需要配置模拟模式、ADC 时钟、分辨率、扫描/连续模式、外部触发、采样时间和 DMA 请求。结构体每个成员都对应一个采样行为。", code: ["adc_parameter_struct", "resolution = ADC_RESOLUTION_12B", "data_alignment = ADC_DATAALIGN_RIGHT", "external_trigger = TIMER3_CH3", "channel = ADC_CHANNEL_10 / ADC_CHANNEL_11"], check: "采样时间过短会怎样？为什么高阻源更需要关注采样时间？" },
                 { name: "DMA 采样链路", talk: "TIMER3 CH3 触发 ADC 转换，ADC 转换完成发出 DMA 请求，DMA 将 12 位结果搬入内存。DMA1 CH0 用于板载 PC0，DMA1 CH2 用于 PC1 回读，不能与 USART0 DMA1 CH7 冲突。", code: ["TIMER3 CH3 → ADC trigger", "ADC0 → DMA1 CH0 → adc_pc0_buffer", "ADC1 → DMA1 CH2 → dac_readback_buffer", "采样频率由触发源决定"], check: "为什么不用主循环频繁读 ADC 来代替定时触发 DMA？" },
-                { name: "DAC 与 V 单位 APP", talk: "DAC 底层输出 12 位编码；APP 层将 ADC 编码按 code * Vref / 4095 转换为伏特浮点数。回读接口必须先确认 PA4 到 PC1 的物理跳线。", code: ["DAC_SetValue(2048U);", "voltage = (float)code * 3.3f / 4095.0f;", "APP_ADC_GetPC0Voltage();", "APP_DAC_GetReadbackVoltage();"], check: "为什么 12 位 ADC 的最大编码是 4095？参考电压变化会影响什么？" }
+                { name: "DAC 与 V 单位 APP", talk: "DAC 底层输出 12 位编码；APP 层只保留有实际意义的电压换算。回读时直接调用 DAC/ADC 硬件接口，再用 APP_ADC_CodeToVoltage 转换为伏特浮点数。", code: ["DAC_PA4_SetValue(2048U);", "code = ADC_GetDACReadbackValue();", "voltage = APP_ADC_CodeToVoltage(code);", "APP_ADC_GetPC0Voltage();"], check: "为什么 12 位 ADC 的最大编码是 4095？参考电压变化会影响什么？" }
             ],
             demo: [
                 "改变板载 VR1，读取 PC0 原始编码和 V 单位浮点值，检查电压变化方向。",
@@ -537,7 +538,7 @@
                 { name: "I²C 物理层", talk: "SDA、SCL 都是开漏/开集电极方式，需要上拉；总线空闲为高电平，起始和停止由 SDA 在 SCL 高电平期间变化定义。读时序图时，要先看 SCL 的采样窗口，再看 SDA 是否在低电平期间准备、在高电平期间保持。", code: ["SCL/SDA idle = HIGH", "START: SDA high → low while SCL high", "D7...D0：SDA 在 SCL 低期间改变", "ACK：第 9 个时钟由从机拉低", "STOP: SDA low → high while SCL high"], check: "数据位为什么要求 SDA 在 SCL 高电平期间保持稳定？" },
                 { name: "地址与控制字节", talk: "设备地址、读写位和控制字节共同决定 OLED 如何解释后续数据。地址错一位，整屏可能没有任何响应。", code: ["START → slave address + W → ACK", "control byte: command/data", "payload bytes → ACK", "STOP"], check: "命令和数据为什么必须通过控制字节区分？" },
                 { name: "驱动层", talk: "当前 OLED 硬件层负责初始化序列、设置页地址/列地址、写命令、写数据和刷新显存。它不应该决定业务页面显示什么。", code: ["OLED_Init();", "OLED_WR_Byte(command, OLED_CMD);", "OLED_WR_Byte(data, OLED_DATA);", "OLED_Refresh();"], check: "如果只写显存不发地址设置，数据可能落到哪里？" },
-                { name: "APP 显示层", talk: "当前 APP_OLED 负责把“第几行显示什么”转换成稳定接口，并由应用决定什么时候刷新；本次不擅自加入 OLED 调度任务。", code: ["APP_OLED_Init();", "APP_OLED_ShowLine16(0U, \"GD32 CIMC\");", "APP_OLED_ShowLine16(1U, \"OLED READY\");", "APP_OLED_Refresh();"], check: "为什么显示刷新需要节流？" }
+                { name: "APP 显示层", talk: "当前 APP_OLED 负责把“第几行显示什么”转换成稳定接口，并由应用决定什么时候刷新；真正的清屏和刷新动作直接复用 OLED 硬件接口。", code: ["APP_OLED_Init();", "APP_OLED_ShowLine16(0U, \"GD32 CIMC\");", "APP_OLED_ShowLine16(1U, \"OLED READY\");", "OLED_Refresh();"], check: "为什么显示刷新需要节流？" }
             ],
             demo: [
                 "先只扫描 I²C 地址，确认 OLED 有 ACK，再运行初始化命令。",
@@ -564,6 +565,587 @@
                 "作业：设计一个显示页面，把按键、ADC、UART 三种状态放在不同区域，并标出刷新周期。"
             ],
             transition: "到这里，输入、输出、时间、通信和显示已经可以组合成完整设备；回到课程总览，选择一个模块做综合实验。"
+        }
+    };
+
+    /*
+     * 详细化讲授数据：每门课都把“硬件怎样接通”和“函数怎样走完一圈”拆开。
+     * 这些内容只描述当前课件涉及的工程接口，不替代课程正文中的完整源码。
+     */
+    var detailedGuides = {
+        overview: {
+            initialization: {
+                analogy: "把整块开发板想成一座小工厂：System_Init() 是开厂流程，先接通总电源，再给每条生产线分配岗位，最后才允许员工开始工作。",
+                resources: ["User：启动入口、1 ms 时基和主循环", "HardWare：时钟、GPIO、外设参数和原始读写", "Function：APP 业务、状态机和任务调度", "HeaderFiles：把各模块的公开接口接到一起"],
+                steps: ["复位后进入 main()，先执行 System_Init()，不让业务函数在硬件尚未准备好时抢跑。", "按依赖顺序打开 SysTick、USART、LED、KEY、ADC/DAC、Flash 和 OLED。", "初始化结束后建立任务表，UsrFunction() 只负责按时间调用 APP 任务。", "最后用 LED、串口、OLED 和 ADC 回读分别验证输出、通信、显示和采样链路。"],
+                structure: [
+                    { name: "HardWare/模块", setting: "初始化函数 + 原始接口", meaning: "像设备说明书，只回答硬件怎样接通和怎样读写。" },
+                    { name: "Function/APP_模块", setting: "任务、事件、状态机", meaning: "像车间调度员，决定什么时候做什么业务。" },
+                    { name: "TASK_T", setting: "task_func / rate_ms / last_run", meaning: "把任务名称、周期和上次运行时间装进同一张任务卡。" }
+                ],
+                acceptance: ["main() 能进入 while(1)，并且 UsrFunction() 持续被调用。", "LED 初始化后可以由 APP_LED_Task() 改变状态。", "按键原始电平、串口发送、ADC 数值和 OLED 显示至少各完成一次独立验证。"]
+            },
+            functions: [
+                { name: "main()", analogy: "像工厂总门卫：开厂时登记一次，之后不停巡视各个车间。", purpose: "建立系统，再进入永不结束的用户运行循环。", params: "无参数；返回值不会被使用。", steps: ["调用 System_Init()，把所有底层资源和 APP 初始状态准备好。", "进入 while (1)，不在 main() 里直接堆放 LED、按键和通信业务。", "每轮调用 UsrFunction()，把“现在该运行谁”的判断交给调度器。"], result: "函数通常不会返回；系统运行状态由外设和任务状态共同体现。", calls: "main() → System_Init()；main() → UsrFunction()。", errors: "把初始化放进 while(1) 会反复配置外设；把阻塞业务写进 main() 会让其他任务无法获得运行机会。" },
+                { name: "System_Init()", analogy: "像开厂前的总配电柜：每一路电源和设备都按顺序合闸。", purpose: "完成系统时基、通信、输入、输出、存储和显示模块的初始化。", params: "无参数；具体波特率由 USART0_BAUDRATE_DEFAULT 等配置决定。", steps: ["先调用 systick_config()，让后续延时和周期判断有时间依据。", "初始化 USART0/USART1，再初始化 LED、KEY、ADC、DAC、Flash 和 OLED。", "调用 APP_Key_Init() 等应用初始化，清空事件队列和状态变量。", "用 sizeof(Scheduler_Task) / sizeof(TASK_T) 计算任务数量，避免手工写错。"], result: "各模块进入可用状态，任务表获得正确的 task_num。", calls: "System_Init() → 各 HardWare_Init() → APP 初始化。", errors: "初始化顺序颠倒、模块未登记到构建工程或头文件声明与定义不一致，都会让启动链断开。" },
+                { name: "UsrFunction()", analogy: "像车间值班调度员：每次巡检时看任务卡，到了时间才叫对应工人工作。", purpose: "根据系统毫秒计数执行到期任务，避免每个 APP 自己写一套时间判断。", params: "无参数；使用全局任务表和 get_system_ms()。", steps: ["遍历 Scheduler_Task[]，读取当前 now_time。", "用 now_time - last_run 与 rate_ms 比较，判断任务是否到期。", "到期后先更新 last_run，再调用 task_func()。", "任务函数返回后继续检查下一项，不在调度器中理解具体业务。"], result: "一次调用可能运行 0 个、1 个或多个到期任务。", calls: "main() → UsrFunction() → APP_Key_Task()/APP_LED_Task()/RS485_Task()。", errors: "任务函数里长时间 delay 会拖慢所有任务；使用绝对时间相等判断会在系统计数跨越目标值时漏执行。" }
+            ]
+        },
+        "gd32-project": {
+            initialization: {
+                analogy: "工程目录像一栋有门牌的实验楼：启动文件负责开门，HardWare 是设备间，Function 是实验室，工程配置决定哪些房间真正接入电源。",
+                resources: ["启动文件与向量表", "GD32F4xx 芯片头文件和标准外设库", "User/main.c、systick.c", "HardWare、Function、HeaderFiles 和构建配置"],
+                steps: ["复位入口设置栈和向量表，再跳入系统初始化。", "编译器通过头文件路径找到 GPIO、USART、DMA 等类型和宏。", "工程文件把每个 .c 加入编译，链接器再把函数定义拼成最终镜像。", "烧录后从 main() 验证“编译进去的代码”确实是“板上正在运行的代码”。"],
+                structure: [
+                    { name: ".h", setting: "声明、宏、类型", meaning: "像目录和合同，告诉调用者函数叫什么、参数是什么。" },
+                    { name: ".c", setting: "函数实现和私有变量", meaning: "像车间内部，真正完成寄存器配置和业务动作。" },
+                    { name: "工程文件", setting: "源文件、宏、头文件路径", meaning: "像施工清单，文件在磁盘上但未登记就不会被编译。" }
+                ],
+                acceptance: ["能从 main() 追到 Function.c，再追到 HardWare 和 APP 文件。", "故意移除一个源文件后能识别链接错误，恢复后能重新生成镜像。", "能说清编译错误、链接错误和烧录后运行错误分别发生在哪一层。"]
+            },
+            functions: [
+                { name: "main()", analogy: "像项目的总入口，所有实验都从这扇门进入。", purpose: "建立运行环境并启动主循环。", params: "无参数。", steps: ["包含 HeaderFiles.h，获得系统和模块公开接口。", "调用 System_Init()，把初始化职责集中到 Function 层。", "进入 while(1)，反复执行 UsrFunction()。"], result: "返回值没有实际意义，通常不会退出。", calls: "启动代码 → main() → System_Init()/UsrFunction()。", errors: "main() 找不到通常与启动文件、链接脚本或函数命名有关，不要先去改 LED 业务。" },
+                { name: "System_Init()", analogy: "像实验课开始前的器材点名：每件仪器都要确认已经接上。", purpose: "集中调用底层初始化，让主循环只面对已经准备好的模块。", params: "无参数。", steps: ["按依赖关系配置时间基准和外设。", "调用 APP 初始化函数建立应用状态。", "计算任务数量并保存到调度器使用的变量。"], result: "返回后系统可进入用户运行阶段。", calls: "Function.c 内部调用 User、HardWare 和 Function/APP 接口。", errors: "把业务代码全部塞进 System_Init() 会让初始化和运行时职责混淆。" },
+                { name: "UsrFunction()", analogy: "像实验室值班表：它不做实验，只按照时间表叫人做实验。", purpose: "把任务周期和任务函数连接起来。", params: "无参数。", steps: ["获取当前毫秒时间。", "逐项检查任务是否到期。", "更新时间戳并调用任务函数。"], result: "完成一轮调度后返回 main()。", calls: "main() 每轮调用一次。", errors: "工程能编译但任务没动作时，先检查任务表是否被登记、task_num 是否正确。" }
+            ]
+        },
+        systick: {
+            initialization: {
+                analogy: "SysTick 像实验室墙上的节拍器：每响一次就记下 1 ms，所有模块都用同一把尺子量时间。",
+                resources: ["内核时钟 SystemCoreClock", "SysTick 重装载寄存器", "SysTick 中断向量", "volatile 毫秒计数与短延时计数"],
+                steps: ["根据内核时钟计算 1 ms 对应的计数次数，装入重载值。", "打开 SysTick 计数器、时钟源和中断。", "每次 SysTick_Handler() 到来时增加系统毫秒计数。", "主循环通过 get_system_ms() 读取时间，业务不直接操作 SysTick 寄存器。"],
+                structure: [
+                    { name: "reload", setting: "SystemCoreClock / 1000 - 1", meaning: "把高速内核时钟切成 1 ms 一格；减一来自计数到 0 的行为。" },
+                    { name: "g_system_ms", setting: "volatile uint32_t", meaning: "中断和主循环共享的总秒表，volatile 防止编译器缓存旧值。" },
+                    { name: "delay_count", setting: "毫秒倒计数", meaning: "像厨房计时器，只负责记剩余时间，不在中断里执行复杂任务。" }
+                ],
+                acceptance: ["get_system_ms() 连续读取时数值单调增加。", "用 GPIO 翻转测得 1 ms 节拍，周期误差在设计允许范围内。", "delay_1ms() 阻塞时，能说明它与非阻塞时间差的区别。"]
+            },
+            functions: [
+                { name: "systick_config()", analogy: "像给节拍器上发条并设定每一拍的长度。", purpose: "配置 SysTick，使芯片每 1 ms 进入一次中断。", params: "无参数，使用当前 SystemCoreClock。", steps: ["读取当前内核时钟频率。", "计算 1 ms 重载值并写入 SysTick 配置。", "打开计数器、使用内核时钟并使能中断。"], result: "硬件开始提供系统公共时间基准。", calls: "System_Init() → systick_config()。", errors: "系统时钟变化后不重新配置会导致所有 delay、任务周期和超时判断一起变快或变慢。" },
+                { name: "SysTick_Handler()", analogy: "像每隔 1 ms 敲一次钟的钟童：只记账，不替各个车间干活。", purpose: "在中断上下文更新时间变量和短延时状态。", params: "由中断向量自动调用，无业务参数。", steps: ["进入中断后增加系统毫秒计数。", "调用 delay_decrement() 或更新相应倒计时。", "快速退出，让 CPU 回到被打断的主循环。"], result: "时间状态被更新，主循环下次读取时能看到新时间。", calls: "SysTick 硬件 → SysTick_Handler()。", errors: "在这里刷新 OLED、发送 DMA 或遍历大数组会延长中断，造成系统抖动和丢数据。" },
+                { name: "get_system_ms()", analogy: "像把墙上秒表当前读数抄给调度员。", purpose: "向 APP 和调度器提供统一的当前毫秒值。", params: "无参数。", steps: ["读取由中断更新的全局计数。", "按 uint32_t 返回当前值。", "调用者用时间差而不是等待某个绝对时刻。"], result: "返回当前系统毫秒计数。", calls: "UsrFunction()、按键状态机和超时逻辑调用。", errors: "把返回值和目标时间直接比较，会在主循环运行间隔较大时漏掉事件。" }
+            ]
+        },
+        scheduler: {
+            initialization: {
+                analogy: "任务调度器像公交站时刻表：每条线路有自己的发车间隔，但所有线路共用同一个时钟。",
+                resources: ["1 ms 系统时基", "TASK_T 任务控制块", "Scheduler_Task[] 任务数组", "主循环中的 UsrFunction()"],
+                steps: ["定义任务函数指针、周期和上次运行时间。", "系统初始化时把任务放入任务数组，并计算 task_num。", "主循环不断读取 get_system_ms()，对每个任务做到期判断。", "任务运行后更新 last_run，不把具体业务规则写进调度器。"],
+                structure: [
+                    { name: "task_func", setting: "void (*)(void)", meaning: "任务的门牌号，告诉调度器到时间要叫哪个函数。" },
+                    { name: "rate_ms", setting: "10/500/1000 ms", meaning: "这条线路的发车间隔，也就是任务运行周期。" },
+                    { name: "last_run", setting: "上次运行时间", meaning: "调度器上次打卡的位置，用于计算是否到站。" }
+                ],
+                acceptance: ["10 ms、500 ms 和 1000 ms 任务能够各自按周期运行。", "一个任务暂时不运行时，不影响其他任务继续调度。", "把阻塞 delay 加入任务后能观察到其他任务被拖慢。"]
+            },
+            functions: [
+                { name: "UsrFunction()", analogy: "像站务员逐条查看发车牌，到了时间就放行一辆车。", purpose: "遍历任务表并运行到期任务。", params: "无参数。", steps: ["读取一次当前时间。", "对每个任务计算 now_time - last_run。", "达到 rate_ms 后先更新时间，再调用任务函数。", "继续检查剩余任务，最后返回主循环。"], result: "完成一轮非抢占式调度。", calls: "main() → UsrFunction()。", errors: "同一轮执行过多长任务会产生延迟；调度器不具备自动抢占能力。" },
+                { name: "APP_Key_Task()", analogy: "像每 10 ms 到站的巡检员，只看按键电平并推进状态机。", purpose: "周期调用按键应用层，让原始电平变成稳定事件。", params: "无参数，按键原始状态由 KEY.c 读取。", steps: ["读取 PE7~PE11 的原始电平。", "更新消抖/单击/双击/长按状态。", "把完成的事件放入事件队列，等待业务层取走。"], result: "按键事件可被 APP_Key_GetEvent() 读取。", calls: "UsrFunction() → APP_Key_Task() → key_read_raw()。", errors: "没有周期调用时，按键会停留在初始状态；周期太长会增加响应延迟。" },
+                { name: "APP_LED_Task()", analogy: "像每 500 ms 到站的灯光管理员，按业务状态更新六路灯。", purpose: "把应用状态交给 LED 底层显示。", params: "无参数，使用 APP 层保存的 LED 状态。", steps: ["判断当前业务是否需要更新灯态。", "准备六路状态数组。", "调用 led_disp() 输出到 PD10~PD15。"], result: "LED 状态按任务周期呈现在板上。", calls: "UsrFunction() → APP_LED_Task() → led_disp()。", errors: "把闪烁 delay 写进任务会阻塞按键和 RS485；LED 驱动只应负责输出电平。" }
+            ]
+        },
+        "low-power": {
+            initialization: {
+                analogy: "低功耗像让工厂夜间停机：关掉不必要的机器，但要留下一个闹钟和一扇能开门的门。",
+                resources: ["PMU 低功耗模式", "RTC 唤醒计时器", "EXTI/NVIC 唤醒链路", "USART、OLED、ADC、Flash 的睡前收尾与醒后恢复"],
+                steps: ["先停止或等待完正在发送的通信，避免最后几个字节还在半路。", "配置 RTC 唤醒周期，清除旧的 RTC/EXTI 标志并打开中断。", "关闭不需要的 SysTick/外设活动，再执行 __WFI() 或 PMU 睡眠函数。", "唤醒后判断是普通唤醒还是待机复位，再按模式恢复时钟、外设和任务基准。"],
+                structure: [
+                    { name: "PMU 模式", setting: "sleep/deepsleep/standby", meaning: "决定关闭多少设备，以及唤醒后是返回原地还是重新启动。" },
+                    { name: "RTC 唤醒参数", setting: "时钟分频 + wakeup_ticks", meaning: "把“睡几秒”换算成 RTC 计数器能理解的节拍。" },
+                    { name: "EXTI/NVIC", setting: "EXTI_22、RTC_WKUP_IRQn", meaning: "像门铃线路：RTC 产生事件，EXTI 传递，NVIC 负责叫醒 CPU。" }
+                ],
+                acceptance: ["电流表读数明显低于正常运行状态。", "RTC 到时后能恢复任务，且不会因为旧标志立即重复唤醒。", "待机模式唤醒后能重新建立时钟并重新初始化外设。"]
+            },
+            functions: [
+                { name: "low_power_rtc_prepare()", analogy: "像睡前设闹钟：先擦掉旧闹钟，再拨好新时间，最后把门铃接通。", purpose: "配置 RTC 唤醒源和对应 EXTI/NVIC 中断。", params: "rtc_seconds：希望睡眠的秒数。", steps: ["打开 PMU/备份域访问并关闭旧唤醒配置。", "清除 RTC_WAKEUP、EXTI 旧标志，避免一进入睡眠就被旧事件叫醒。", "根据 RTC 时钟和分频计算 wakeup_ticks。", "设置唤醒计数器、使能 RTC 中断、EXTI 和 NVIC。"], result: "RTC 具备在指定时间产生唤醒请求的条件。", calls: "sleep_mode1/2/3() → low_power_rtc_prepare()。", errors: "不清除旧标志会出现“刚睡下就醒”；秒数换算错误会导致唤醒时间偏差。" },
+                { name: "sleep_mode1()", analogy: "像暂时关灯但保留门卫：CPU 睡着，唤醒后从原来的流程继续。", purpose: "进入普通 Sleep 模式，并在 RTC/外部中断到来后返回。", params: "rtc_seconds：睡眠时长。", steps: ["等待 USART0 发送完成，保证日志完整。", "调用 low_power_rtc_prepare()，关闭不必要的 SysTick 中断。", "配置 PMU sleep 并执行 __WFI()。", "返回后清理 RTC 唤醒配置，恢复正常的系统节拍。"], result: "函数返回后仍在原任务流程继续执行。", calls: "low_power_task() → sleep_mode1()。", errors: "进入前没有等待 DMA/串口完成会截断数据；醒后不恢复时基会让任务周期失真。" },
+                { name: "sleep_mode3_check_wakeup()", analogy: "像值班员查看门卫记录：确认这次开门到底是闹钟、按键还是复位。", purpose: "读取待机唤醒标志，为重新初始化和业务恢复提供原因。", params: "无参数。", steps: ["检查 PMU standby/reset wakeup 标志。", "清除已经消费的标志，避免下次判断混入旧记录。", "把唤醒原因交给 main() 或低功耗业务状态机。"], result: "返回唤醒原因或更新全局恢复状态。", calls: "复位启动 → main() → sleep_mode3_check_wakeup()。", errors: "把待机唤醒当成普通函数返回会漏掉“系统重新启动”这条路径。" }
+            ]
+        },
+        bootloader: {
+            initialization: {
+                analogy: "Bootloader 像机场安检和登机口：先检查行李是否合法，再决定让哪架飞机起飞。",
+                resources: ["启动区、APP 区、升级暂存区和备份区", "USART/RS485 通信", "片上 Flash 擦写控制器", "CRC、升级参数和回滚标志"],
+                steps: ["启动后先初始化最小通信、时基和 Flash 访问能力。", "读取升级参数和复位原因，判断是否进入升级模式。", "检查 APP 向量表栈地址、入口地址、大小和 CRC。", "APP 有效则关闭不必要状态并跳转；无效或收到升级命令则进入接收/安装状态机。"],
+                structure: [
+                    { name: "分区地址", setting: "BOOT/APP/STAGING/BACKUP", meaning: "像仓库货架，决定哪段地址存什么，任何擦写都不能越界。" },
+                    { name: "BootParam_t", setting: "命令、版本、大小、CRC、状态", meaning: "升级流程的快递单，掉电后仍能知道上次做到哪一步。" },
+                    { name: "状态枚举", setting: "NORMAL/UPDATE/INSTALL/ROLLBACK", meaning: "把复杂升级过程拆成可恢复的几个房间。" }
+                ],
+                acceptance: ["无升级请求时能跳转到有效 APP。", "收到错误包时能返回错误并保持原 APP 不被破坏。", "掉电恢复测试中，状态和 CRC 能阻止半包程序被启动。"]
+            },
+            functions: [
+                { name: "Boot_AppIsValid()", analogy: "像机场安检：看登机牌、行李重量和防伪码，不合格就不放行。", purpose: "判断 APP 镜像是否具备可启动条件。", params: "无参数，读取固定 APP 区地址。", steps: ["读取 APP 向量表第一项作为初始栈指针，检查是否落在 SRAM 范围。", "读取复位入口地址，检查是否落在 APP 地址范围。", "根据镜像大小计算 CRC，与保存的 CRC 比较。", "全部通过才返回 true。"], result: "返回 APP 是否可安全启动。", calls: "Boot_Task()、安装完成后的复核流程调用。", errors: "只检查入口地址而不校验 CRC，可能把损坏镜像当成有效程序。" },
+                { name: "Boot_JumpToApp()", analogy: "像把机场控制权交给另一架飞机：先清场、换导航，再把舵交出去。", purpose: "关闭 Bootloader 运行环境并跳到 APP 的复位入口。", params: "无参数，使用 APP 起始地址的向量表。", steps: ["读取 APP 栈顶和入口地址。", "关闭中断、清理外设状态并设置 VTOR 指向 APP 向量表。", "设置 MSP，执行屏障指令保证寄存器状态生效。", "调用 APP 入口函数，理论上不再返回。"], result: "CPU 开始执行 APP 的启动代码。", calls: "只有 Boot_AppIsValid() 通过后才允许调用。", errors: "未设置 VTOR 会让 APP 中断仍指向 Bootloader；未设置 MSP 会导致栈立即异常。" },
+                { name: "Boot_Install()", analogy: "像把暂存仓的新货验收后搬到正式货架：先备份，再清空，再搬运，最后复核。", purpose: "把暂存区的升级包安全安装到 APP 区。", params: "无参数，使用升级参数和暂存区数据。", steps: ["检查包头、长度和 CRC，确认暂存区内容完整。", "保存回滚信息并标记 INSTALLING。", "按分区擦除 APP 区，再按写入粒度复制新镜像。", "重新计算 APP CRC，成功后标记完成并触发复位。"], result: "返回安装成功/失败，失败时保留回滚依据。", calls: "Boot_Update() → Boot_Install() → Boot_FlashErase()/Boot_FlashWrite()。", errors: "擦除范围越界、跳过包头处理错误或写后不校验，都会造成不可启动 APP。" }
+            ]
+        },
+        rtc: {
+            initialization: {
+                analogy: "RTC 像一块独立的机械手表：CPU 可以睡觉，但表仍由自己的时钟源继续走。",
+                resources: ["备份域访问", "LXTAL/IRC40K 时钟源", "RTC 预分频与计数器", "RTC 日历、闹钟或唤醒中断"],
+                steps: ["打开备份域写权限，选择 RTC 时钟源并等待时钟稳定。", "设置预分频，让较快的时钟变成 1 Hz 或课程需要的节拍。", "配置日期/时间寄存器或计数器，并清理旧标志。", "需要闹钟时再配置比较值、EXTI 和 NVIC，最后打开 RTC。"],
+                structure: [
+                    { name: "时钟源", setting: "LXTAL/IRC40K", meaning: "决定手表走时的基准；频率稳定性会影响时间准确度。" },
+                    { name: "预分频", setting: "async/sync prescaler", meaning: "像齿轮箱，把高频振荡转换成适合计时的慢节拍。" },
+                    { name: "RTC 时间结构", setting: "年/月/日/时/分/秒", meaning: "把连续计数翻译成人能读懂的日历字段。" }
+                ],
+                acceptance: ["设置一个已知时间后读取结果一致。", "等待一段真实时间，秒字段按预期递增。", "配置闹钟后只在目标时间产生一次中断，旧标志不会重复触发。"]
+            },
+            functions: [
+                { name: "rtc_init()", analogy: "像第一次给手表装电池并校时。", purpose: "建立 RTC 时钟源、分频和初始时间。", params: "时间结构体或初始化配置。", steps: ["打开备份域和 RTC 外设时钟。", "选择并等待 RTC 时钟源稳定。", "写入预分频和初始时间，等待同步完成。", "清除状态标志并退出初始化模式。"], result: "RTC 可以持续计时。", calls: "System_Init() 或低功耗初始化流程调用。", errors: "备份域未解锁时写入会无效；未等待同步就读取可能得到旧值。" },
+                { name: "rtc_get_time()", analogy: "像从手表上读当前时分秒，而不是让 CPU 自己猜时间。", purpose: "读取 RTC 当前时间并转换为应用层结构。", params: "输出时间结构体指针。", steps: ["读取 RTC 计数或日历寄存器。", "按硬件格式拆出秒、分、时等字段。", "必要时处理跨日/跨月进位。", "把结果写入调用者提供的结构体。"], result: "输出一份稳定的时间快照。", calls: "显示、日志和协议时间戳业务调用。", errors: "多寄存器读取没有按芯片要求锁存或重读，可能读到跨秒的混合数据。" },
+                { name: "RTC_WKUP_IRQHandler()", analogy: "像闹钟响起时按掉铃声并留下“我醒过”的记录。", purpose: "处理 RTC 唤醒中断，清理标志并通知业务。", params: "无参数，由 NVIC 调用。", steps: ["检查 RTC_WAKEUP 标志。", "清除 RTC 和 EXTI 对应标志。", "设置唤醒事件标志，不在中断里刷新屏幕或发送长报文。"], result: "主循环可以根据事件标志恢复工作。", calls: "RTC → EXTI → NVIC → RTC_WKUP_IRQHandler()。", errors: "只清 RTC 不清 EXTI 会反复进中断；在中断中做复杂业务会破坏唤醒时序。" }
+            ]
+        },
+        "sd-fatfs": {
+            initialization: {
+                analogy: "SD 卡像一座仓库，SPI/SDIO 是运输通道，FATFS 是仓库管理员；先把通道打通，管理员才有办法找到文件。",
+                resources: ["SD 卡供电与检测", "SDIO 或 SPI 引脚和复用", "DMA/中断（若工程启用）", "FATFS 磁盘、文件对象和工作区"],
+                steps: ["配置卡接口时钟、GPIO 复用、片选/检测引脚和总线速度。", "执行卡上电、复位和识别，确认卡返回合法响应。", "初始化 FATFS 工作区并挂载逻辑盘。", "文件操作前检查挂载结果，关闭文件并同步缓存后再移除卡。"],
+                structure: [
+                    { name: "总线配置", setting: "时钟、模式、位宽、速度", meaning: "像货车车道规则，双方必须使用同一种运输方式。" },
+                    { name: "FATFS 对象", setting: "FATFS / FIL / FRESULT", meaning: "分别像仓库、打开的文件和操作回执。" },
+                    { name: "扇区参数", setting: "sector size/count", meaning: "管理员必须知道仓库按多大的格子组织，才能定位文件。" }
+                ],
+                acceptance: ["插卡后能识别容量和卡类型。", "挂载成功后创建、写入、读取并关闭一个测试文件。", "拔卡或写满时能观察到明确错误，而不是静默继续写。"]
+            },
+            functions: [
+                { name: "TF_ManagedInit()", analogy: "像仓库开门前的点检：通道、电源、货架和管理员全部就位。", purpose: "完成 SD 卡底层和 FATFS 挂载。", params: "通常无参数或使用设备配置。", steps: ["初始化 GPIO/总线和卡接口。", "发送识别命令，等待卡进入传输状态。", "初始化 FATFS 对象并调用挂载接口。", "根据 FRESULT 返回成功或记录失败原因。"], result: "返回文件系统是否可用。", calls: "System_Init() 或存储 APP 初始化调用。", errors: "卡已插入但挂载失败时，要区分物理通信失败和文件系统损坏。" },
+                { name: "f_open()", analogy: "像向管理员申请一把文件钥匙：路径、模式和返回回执都要核对。", purpose: "按路径和模式打开或创建文件。", params: "FIL 指针、路径、读写模式。", steps: ["检查磁盘是否已挂载。", "解析路径并查找目录项。", "按模式创建、覆盖或追加文件。", "把文件对象和返回状态交给应用。"], result: "成功返回 FR_OK，并得到可用 FIL 对象。", calls: "日志/配置业务 → f_open() → 底层磁盘读写。", errors: "未挂载就打开、忘记检查返回值或文件对象生命周期错误，会让后续写入失效。" },
+                { name: "f_write()/f_read()", analogy: "像把货物装进/取出仓库：每次操作都要核对实际搬运数量。", purpose: "完成文件数据读写并报告实际字节数。", params: "FIL 指针、缓冲区、请求长度、实际长度指针。", steps: ["根据文件当前位置计算要访问的簇和扇区。", "调用磁盘层完成扇区读写。", "更新文件指针和 FAT 信息。", "比较实际字节数与请求长度，再决定是否成功。"], result: "返回 FRESULT，实际长度用于判断短读/短写。", calls: "APP 存储任务 → f_write/f_read → disk_read/disk_write。", errors: "只看返回值不看实际长度、写完不 f_sync/f_close 或断电时缓存未落盘，都会造成数据不完整。" }
+            ]
+        },
+        "spi-flash": {
+            initialization: {
+                analogy: "SPI Flash 像一个只会听命令的仓库：CS 是点名铃，SCK 是节拍，MOSI 是你说的话，MISO 是仓库的回答。",
+                resources: ["SPI1：PB12 CS、PB13 SCK、PB14 MISO、PB15 MOSI", "GD25Q40E 状态寄存器和 JEDEC ID", "4 KB 扇区、256 B 页和地址范围", "HardWare/FLASH 与 APP_FLASH 的分层接口"],
+                steps: ["打开 SPI1/GPIO 时钟，配置四根引脚和 CS 默认高电平。", "设置 SPI 主机模式、时钟极性/相位、位宽和分频。", "拉低 CS 发送读 ID 命令，确认连接到目标 Flash。", "后续每次写入遵循写使能—命令地址—等待忙结束—读回验证。"],
+                structure: [
+                    { name: "CS", setting: "空闲高，事务低", meaning: "像仓库门铃；拉低表示开始一笔完整命令，拉高表示结束。" },
+                    { name: "FLASH_Status", setting: "OK/BUSY/ERROR", meaning: "像操作回执，不能把“命令发出”误认为“内部写完”。" },
+                    { name: "地址边界", setting: "4 KB sector / 256 B page", meaning: "擦除和页编程都有边界，跨界必须由上层拆分。" }
+                ],
+                acceptance: ["FLASH_ReadID() 读到与 GD25Q40E 对应的 JEDEC ID。", "擦除后读回为 0xFF，写入后读回数据逐字节一致。", "跨页写入时数据不覆盖下一页，忙状态等待完成后再读。"]
+            },
+            functions: [
+                { name: "FLASH_Init()", analogy: "像把仓库门、传送带和管理员都开机。", purpose: "初始化 SPI1 和 Flash 片选，使后续命令可以可靠传输。", params: "无参数，使用固定硬件映射。", steps: ["打开 GPIO/SPI1 时钟并配置 PB12~PB15。", "把 CS 拉高，避免上电时误触发命令。", "配置 SPI 参数并清理状态。", "必要时读取 ID 作为连线自检。"], result: "底层 Flash 命令接口可用。", calls: "System_Init() → FLASH_Init()。", errors: "CS 默认低、SPI 模式不匹配或 MISO/MOSI 接反，会表现为 ID 错误或全 0xFF。" },
+                { name: "FLASH_EraseSector()", analogy: "像清空一个 4 KB 货架，不能只把新货直接盖在旧货上。", purpose: "发送扇区擦除命令并等待内部擦除完成。", params: "address：扇区内地址，函数按扇区边界处理。", steps: ["检查地址范围并执行写使能。", "拉低 CS，发送擦除命令和 24 位地址。", "拉高 CS，轮询状态寄存器 BUSY 位。", "等待完成后返回状态。"], result: "目标扇区被擦为 0xFF 或返回错误。", calls: "APP_FLASH_Write() 或应用显式擦除调用。", errors: "没有先擦除就把 0 写成 1、地址越界或忙时立即读写，都会得到错误数据。" },
+                { name: "FLASH_PageProgram()", analogy: "像一次只允许装满一页货架，超过页尾的货要交给下一次运输。", purpose: "在一个页边界内编程一段数据。", params: "address、data、length；长度不能跨当前 256 B 页。", steps: ["检查地址、指针和长度。", "执行写使能，发送页编程命令、地址和数据。", "结束 CS 事务并等待 BUSY 清零。", "返回编程结果，由上层决定是否读回校验。"], result: "当前页的数据被写入，返回 FLASH_Status。", calls: "APP_FLASH_Write() 分页调用。", errors: "跨页直接写会回卷覆盖页首；没有检查 length 可能发生缓冲区或地址错误。" },
+                { name: "APP_FLASH_Write()", analogy: "像总仓库管理员：发现一车货跨页时，主动拆成几车，再交给底层页写函数。", purpose: "提供面向应用的跨页写入封装，不重复实现 SPI 命令细节。", params: "address、data、length。", steps: ["检查数据指针、长度和 Flash 地址范围。", "计算当前页剩余空间，取本次可写的 chunk。", "调用 FLASH_PageProgram() 写入 chunk。", "推进地址和数据指针，直到全部完成或出现错误。"], result: "返回整体写入状态。", calls: "应用 → APP_FLASH_Write() → FLASH_PageProgram()。", errors: "把 APP 层和硬件层重复写一遍会造成接口漂移；写入前仍需由应用明确安排擦除。" }
+            ]
+        },
+        "gd32-bottom": {
+            initialization: {
+                analogy: "GD32 底层结构体像一张设备登记表：每个字段不是装饰，而是最后会落到某个寄存器位上。",
+                resources: ["RCU 时钟控制", "GPIO_InitPara、USART 参数、DMA 参数等配置结构体", "外设基地址指针", "枚举、宏和位操作函数"],
+                steps: ["先找到外设实例和对应 RCU 时钟，模块没上电就没有可配置的寄存器。", "配置 GPIO 模式、输出类型、速度、上下拉和复用编号。", "填充外设结构体，再调用库函数批量写入寄存器。", "打开外设使能，最后用读回状态或实际引脚电平验收。"],
+                structure: [
+                    { name: "periph", setting: "GPIOA/USART0/DMA...", meaning: "设备的门牌号，决定函数最终操作哪一组寄存器。" },
+                    { name: "init_struct", setting: "模式、速度、方向、复用", meaning: "像设备采购单，集中描述配置，避免散落的魔法数字。" },
+                    { name: "enable", setting: "rcu_periph_clock_enable()/外设使能", meaning: "先通电再调参数；顺序错了，配置可能写不进去或行为不完整。" }
+                ],
+                acceptance: ["能把一个结构体字段对应到芯片手册中的寄存器位。", "能区分 GPIO 普通输出和复用功能输出。", "能用逻辑分析仪/万用表/串口/LED 验证结构体配置的实际结果。"]
+            },
+            functions: [
+                { name: "rcu_periph_clock_enable()", analogy: "像给实验模块插上电源插头，没插电就谈不上调旋钮。", purpose: "打开指定外设的时钟供电。", params: "外设时钟枚举，如 RCU_GPIOA、RCU_USART0。", steps: ["根据枚举定位 RCU 控制寄存器。", "置位对应时钟使能位。", "等待硬件稳定后让后续初始化访问外设寄存器。"], result: "外设获得工作时钟。", calls: "各 HardWare_Init() 的第一批动作。", errors: "忘记开时钟时，GPIO/USART 初始化表面执行但硬件没有响应。" },
+                { name: "gpio_init()", analogy: "像给每个引脚分配岗位：门卫、传送带、传感器或普通开关。", purpose: "按照 GPIO 初始化结构体设置引脚工作模式。", params: "端口、模式、速度、上下拉、引脚掩码。", steps: ["选择目标端口和要配置的 bit。", "写入模式、输出类型、速度、上下拉等字段。", "若为复用模式，再写入 AF 编号。", "读取/测量引脚确认电平和功能已生效。"], result: "引脚具备预期的输入、输出或复用行为。", calls: "LED/KEY/USART/ADC/OLED 等底层初始化调用。", errors: "端口写对但 pin mask 写错、复用号不对或上下拉与电路有效电平相反，是最常见的底层错误。" },
+                { name: "外设初始化函数", analogy: "像把一台机器的模式旋钮、速度旋钮和启动按钮全部调好。", purpose: "把结构体参数转换为一个可运行的外设实例。", params: "通常是 baudrate、外设句柄或固定板级配置。", steps: ["打开外设时钟。", "配置关联 GPIO 和复用。", "填写数据宽度、方向、波特率、DMA 请求等结构体字段。", "调用外设库初始化并使能，最后清理标志。"], result: "形成从引脚到外设寄存器的完整硬件链路。", calls: "System_Init() → HardWare 模块初始化。", errors: "只看函数名不看内部顺序，会忽略“时钟—引脚—结构体—使能”四步缺一不可。" }
+            ]
+        },
+        "gpio-led": {
+            initialization: {
+                analogy: "LED 初始化像给六盏灯安装开关：先给 GPIOD 通电，再把 PD10~PD15 设置成推挽输出，最后给出默认灭灯电平。",
+                resources: ["GPIOD 时钟", "PD10、PD11、PD12、PD13、PD14、PD15", "推挽输出、输出速度、上下拉", "六路状态数组 ucLed[6] 和 led_disp()"],
+                steps: ["打开 GPIOD 时钟，确保端口寄存器可访问。", "把 PD10~PD15 配置为 GPIO 输出，而不是复用输入。", "设置输出类型、速度和初始电平，避免上电瞬间乱闪。", "APP 层修改 ucLed[] 后调用 led_disp()，底层只负责把数组映射到六根引脚。"],
+                structure: [
+                    { name: "gpio_mode", setting: "GPIO_MODE_OUTPUT", meaning: "把引脚从“听别人说话”切换成“自己驱动电平”。" },
+                    { name: "gpio_otype", setting: "推挽输出", meaning: "高低电平都由芯片主动驱动，适合板载 LED 输出。" },
+                    { name: "ucLed[6]", setting: "六路逻辑状态", meaning: "像六个灯的控制面板，业务只改状态，驱动负责落到 PD10~PD15。" }
+                ],
+                acceptance: ["逐路写 0/1，确认 PD10~PD15 与板上 LED 对应。", "确认 LED 的亮灭有效电平，避免把“写 1”误讲成“必然点亮”。", "APP_LED_Task() 修改状态时，硬件层没有出现业务判断。"]
+            },
+            functions: [
+                { name: "LED_Init()", analogy: "像一次性安装六个墙壁开关并把所有灯先关掉。", purpose: "初始化六路 LED 使用的 GPIO。", params: "无参数，使用固定 PD10~PD15。", steps: ["打开 GPIOD 时钟。", "组合六个 LED 引脚掩码。", "填写 GPIO 输出模式、推挽类型、速度和上下拉。", "写入默认电平，避免初始化期间出现不确定状态。"], result: "六根 LED 引脚进入可控输出状态。", calls: "System_Init() → LED_Init()。", errors: "引脚掩码少一位会导致某一路永远不变；初始电平错误会造成上电闪烁。" },
+                { name: "led_disp()", analogy: "像把控制面板上的六个开关逐个拨到真实墙壁开关上。", purpose: "将六路逻辑状态输出到 LED 引脚。", params: "led_state：至少包含六路状态的 uint8_t 数组指针。", steps: ["检查/约定数组中每一位对应的 LED 顺序。", "按板级有效电平把逻辑状态转换成 GPIO SET/RESET。", "依次更新 PD10~PD15。"], result: "LED 的物理亮灭与状态数组同步。", calls: "APP_LED_Task() 或其他应用输出逻辑调用。", errors: "数组顺序与引脚顺序不一致会出现“按键控制错灯”；不要在驱动里加入闪烁计时。" },
+                { name: "APP_LED_Task()", analogy: "像灯光管理员：决定什么时候亮、什么时候灭，但不亲自拧寄存器。", purpose: "按应用状态和任务周期更新 LED 显示。", params: "无参数。", steps: ["根据事件、状态或计数更新 ucLed[]。", "调用 led_disp(ucLed)。", "返回调度器，不用 delay 阻塞系统。"], result: "业务状态被可视化为六路 LED。", calls: "UsrFunction() → APP_LED_Task() → led_disp()。", errors: "APP 层直接操作 GPIO 会破坏硬件/应用分层；使用阻塞延时会影响 KEY 和 RS485。" }
+            ]
+        },
+        key: {
+            initialization: {
+                analogy: "按键输入像五个门铃：平时由上拉电阻把线路拉到 1，按下后开关把线路接地变成 0；底层只负责听门铃电平。",
+                resources: ["GPIOE 时钟", "PE7、PE8、PE9、PE10、PE11", "输入模式、内部上拉、低电平有效", "KEY.c 原始读取 + APP_KEY 结构体状态机"],
+                steps: ["打开 GPIOE 时钟。", "把 PE7~PE11 设置为输入并打开内部上拉。", "确认释放时读到 1、按下时读到 0。", "APP_Key_Task() 周期读取原始位图，再做软件消抖、单击、双击、长按和组合键判断。"],
+                structure: [
+                    { name: "gpio_mode", setting: "输入模式", meaning: "引脚变成耳朵，只采样外部电平，不主动往线上推高/推低。" },
+                    { name: "pull", setting: "GPIO_PUPD_PULLUP", meaning: "松手时给线路一个确定的 1，避免输入悬空乱跳。" },
+                    { name: "APP_KEY_BUTTON_T", setting: "stable/raw/counters/flags", meaning: "像按键的病历卡，记录当前稳定状态、计时和已经产生的事件。" }
+                ],
+                acceptance: ["串口打印原始位图，确认 PE7~PE11 释放为 1、按下为 0。", "快速按下/松开时只产生一次稳定事件。", "双击、长按和组合键只在 APP 状态机中实现，KEY.c 不保存业务事件。"]
+            },
+            functions: [
+                { name: "Key_Init()", analogy: "像给五个门铃接好上拉电阻，并把线路接到正确的门牌。", purpose: "初始化 PE7~PE11 为低电平有效的按键输入。", params: "无参数，使用原理图固定引脚。", steps: ["打开 GPIOE 时钟。", "组合 PE7~PE11 引脚掩码。", "设置输入模式、内部上拉和必要的速度参数。", "初始化后读取一次，确认默认释放状态。"], result: "原始按键电平可以稳定被 GPIO 读取。", calls: "System_Init() → Key_Init()。", errors: "改成下拉却仍按低电平有效会让逻辑反转；误用 PA0 唤醒键也会和普通五路按键混淆。" },
+                { name: "key_read_raw()", analogy: "像门卫只报“哪几个门铃正在按下”，不判断这是单击还是双击。", purpose: "读取五路按键的原始电平并整理成位图。", params: "无参数。", steps: ["读取 GPIOE 输入寄存器。", "提取 PE7~PE11 对应位。", "根据低电平有效约定转换为统一的按下位图。", "返回位图供 APP 层采样。"], result: "返回原始按键掩码，bit0~bit4 对应五个按键。", calls: "APP_Key_Task() → key_read_raw()。", errors: "把原始 0 直接当成“单击事件”会把抖动和持续按下混为一谈。" },
+                { name: "APP_Key_Task()", analogy: "像按键裁判：每次哨响采样一次，等状态稳定后再宣布单击、双击或长按。", purpose: "周期推进结构体状态机并产生按键事件。", params: "无参数；事件通过队列和 APP_Key_GetEvent() 输出。", steps: ["读取当前 raw_mask，并与上一次采样/稳定状态比较。", "软件消抖确认状态持续稳定，再记录按下和释放时间。", "按时间窗口区分单击、双击和长按，按位统计组合键。", "把事件写入队列，业务层稍后读取。"], result: "输出结构化 APP_KEY_EVENT_T，不直接控制 LED。", calls: "UsrFunction() → APP_Key_Task() → APP_Key_GetEvent()。", errors: "任务周期不稳定、事件队列未清空或把组合键按位掩码写错，会造成重复事件和漏事件。" },
+                { name: "APP_Key_GetEvent()", analogy: "像业务窗口取号：按键裁判已经把结果放在柜台，应用来取走一张事件单。", purpose: "从事件队列取出一个已确认的按键事件。", params: "event：输出事件结构体指针。", steps: ["检查 event 指针和队列是否为空。", "读取队头事件并推进读索引。", "返回是否成功取到事件。"], result: "成功时 event 包含类型、键值/组合掩码和时间信息。", calls: "APP 业务或 LED/协议任务调用。", errors: "传入空指针、取出后不消费或队列容量不足会让事件丢失。" }
+            ]
+        },
+        uart: {
+            initialization: {
+                analogy: "UART 初始化像给两条道路划线：USART0 是板内调试道路，USART1 是 RS485 外部道路；DMA 是把整车货物交给运输队，不让 CPU 一字节一字节搬。",
+                resources: ["USART0：PA9 TX、PA10 RX、AF7、115200 8N1", "USART1：PA2 TX、PA3 RX、AF7、115200 8N1", "RS485 DE：PA1，低接收高发送", "USART0 DMA1 CH7、USART1 DMA0 CH6、DMA_SUBPERI4"],
+                steps: ["打开 GPIOA、USART 和对应 DMA 时钟。", "配置 PA9/PA10、PA2/PA3 的复用 AF7；PA1 配为 DE 输出并默认接收。", "填写 USART 波特率、字长、停止位、校验和方向等结构体字段。", "配置 DMA 内存到外设、8 位、递增内存、发送完成标志，再使能 USART 和 DMA 请求。"],
+                structure: [
+                    { name: "USART 参数", setting: "baudrate/8N1/no flow control", meaning: "像道路通行规则，双方必须使用相同速度和车道格式。" },
+                    { name: "DMA 参数", setting: "memory → USART_DATA，8 bit，memory increment", meaning: "像搬运清单：数据从哪里来、送到哪里、搬几件、地址是否前进。" },
+                    { name: "DE", setting: "PA1：高发送，低接收", meaning: "RS485 收发器的方向开关，发送前开门，最后一个字节发完再关门。" }
+                ],
+                acceptance: ["USART0 能轮询发送并接收字节。", "USART0_DMA_Send() 忙时拒绝重复启动，完成后 busy 清零。", "USART1 DMA 发送时 PA1 先变高，DMA 和 USART 真正发送完成后再恢复低电平。"]
+            },
+            functions: [
+                { name: "USART0_Init()", analogy: "像给调试串口铺轨：先把 PA9/PA10 接到 USART0，再统一双方通信速度。", purpose: "初始化 USART0 的 GPIO、串口参数和 TX DMA。", params: "baudrate：通信波特率，如 115200U。", steps: ["打开 GPIOA/USART0/DMA 时钟。", "将 PA9/PA10 配置为 AF7。", "填写 8 位数据、无校验、1 停止位、收发方向和 baudrate。", "初始化 USART0 TX DMA 并打开 DMA 请求，最后使能 USART。"], result: "USART0 可轮询收发，也可通过 DMA 发送。", calls: "System_Init() → USART0_Init()。", errors: "PA9/PA10 复用号错误或上位机参数不一致会导致乱码；只使能 DMA 不使能 USART DMA 请求也不会搬数据。" },
+                { name: "USART1_Init()", analogy: "像给 RS485 站点接入总线：PA2/PA3 是数据线，PA1 是方向扳手。", purpose: "初始化 USART1 和 RS485 DE 控制，同时准备 USART1 TX DMA。", params: "无参数，使用固定 115200 8N1 配置。", steps: ["配置 PA2/PA3 AF7 和 PA1 DE 输出。", "将 DE 置低，让收发器默认处于接收状态。", "填写 USART1 参数并使能外设。", "配置 DMA0 CH6、DMA_SUBPERI4 作为发送通道。"], result: "RS485 接口处于安全接收状态，发送路径已经准备好。", calls: "System_Init() → USART1_Init()。", errors: "DE 默认高会占用总线；TX DMA 通道或 DMA 子外设映射错误会表现为串口完全无波形。" },
+                { name: "USART0_DMA_Send()", analogy: "像把一整箱货交给传送带：CPU 只登记起点和数量，DMA 负责逐字节搬运。", purpose: "非阻塞启动 USART0 的 TX DMA 发送。", params: "data：发送缓冲区；length：发送字节数。", steps: ["检查 data、length 和当前 busy 状态。", "清除 DMA 标志，设置内存地址、外设地址和传输数量。", "置 busy，打开 DMA 通道和 USART DMA 发送请求。", "DMA 发送完成后清标志、关闭通道并清 busy。"], result: "启动成功返回 1，忙或参数错误返回 0。", calls: "My_Printf() → USART0_DMA_Send()。", errors: "发送缓冲区必须在 DMA 完成前保持有效；不能把局部数组释放后仍交给 DMA。" },
+                { name: "USART1_DMA_Send()", analogy: "像 RS485 发送员：先把方向扳到发送，再让传送带搬货，最后等最后一位真正离开总线才收回方向。", purpose: "通过 DMA 发送 RS485 数据并自动控制 DE。", params: "data：发送缓冲区；length：发送字节数。", steps: ["检查参数和 busy，拒绝空数据或重入。", "调用 RS485_DE_SetTransmit()，PA1 拉高。", "启动 DMA0 CH6，把数据送入 USART1。", "DMA 传输完成后还要等待 USART TC，确认移位寄存器为空。", "清 busy 并调用 RS485_DE_SetReceive()，PA1 拉低。"], result: "发送完成后总线恢复接收状态。", calls: "RS485_Printf() → USART1_DMA_Send()。", errors: "只等 DMA 计数归零就拉低 DE，最后一个字节可能还没发完；这会截断帧尾。" },
+                { name: "My_Printf()/RS485_Printf()", analogy: "像两个窗口：一个给调试电脑递送字符串，一个给 RS485 总线递送字符串；窗口不搬货，DMA 运输队才搬。", purpose: "做字符串长度检查并调用对应硬件发送接口。", params: "string：以 \\0 结尾的字符串。", steps: ["检查空指针并计算字符串长度。", "拒绝空字符串或超出 uint16_t 的长度。", "My_Printf 调 USART0_DMA_Send，RS485_Printf 调 USART1_DMA_Send。", "把底层启动结果返回给调用者。"], result: "返回发送是否成功启动。", calls: "APP 业务 → My_Printf()/RS485_Printf() → USART DMA。", errors: "把 printf 格式化参数直接传给只接受字符串的接口会编译失败；忙时要由上层安排重试或等待。" }
+            ]
+        },
+        protocol: {
+            initialization: {
+                analogy: "协议像快递单：UART/RS485 只是运输车，协议负责写清目的地址、长度、内容和校验，收件人才能判断包裹是否完整。",
+                resources: ["USART1 PA2/PA3 与 PA1 DE", "DMA 发送路径", "接收缓存、帧长度和状态机", "帧头、地址、命令、长度、数据、CRC/校验和"],
+                steps: ["先初始化 RS485 物理层，确保方向控制和串口波特率正确。", "准备接收缓存和帧解析状态，不在中断里做完整协议业务。", "发送时组帧、校验并调用 USART1_DMA_Send()。", "接收时按字节推进状态机，长度满足后校验，再把命令交给 APP。"],
+                structure: [
+                    { name: "帧头/帧尾", setting: "固定魔数或结束条件", meaning: "像快递单的条形码，帮助接收方找到包裹边界。" },
+                    { name: "长度字段", setting: "payload length", meaning: "告诉解析器还要等多少字节，避免把下一帧误当当前帧。" },
+                    { name: "CRC/校验", setting: "计算域 + 结果", meaning: "像防伪码，确认传输过程中内容没有被破坏。" }
+                ],
+                acceptance: ["抓取总线波形，确认 DE、帧头、长度、数据和校验顺序。", "故意修改一个字节，接收端能拒绝错误帧。", "连续发送多帧时，上一帧结束不会污染下一帧。"]
+            },
+            functions: [
+                { name: "Protocol_BuildFrame()", analogy: "像按照快递模板装箱：先贴地址和标签，再放货物，最后盖防伪章。", purpose: "把业务数据组织成一帧可发送的协议数据。", params: "地址、命令、payload、长度、输出缓冲区。", steps: ["写入帧头、设备地址和命令。", "写入长度字段并复制 payload。", "对规定范围计算 CRC/校验和。", "写入校验结果和帧尾，返回总长度。"], result: "输出一段连续帧缓冲区和有效长度。", calls: "协议 APP → Protocol_BuildFrame() → RS485_Printf()/USART1_DMA_Send()。", errors: "长度字段与实际复制字节数不一致、CRC 计算范围错位，是最常见的协议错误。" },
+                { name: "Protocol_ParseByte()", analogy: "像分拣员逐件验货：先等条形码，再按长度收货，最后验防伪码。", purpose: "按字节驱动接收状态机，识别一帧是否完成。", params: "data：新收到的一个字节。", steps: ["在等待帧头状态识别起始字节。", "依次接收地址、命令、长度和 payload，更新索引。", "收到完整校验字段后计算并比较 CRC。", "成功则生成完整帧事件，失败则丢弃并回到等待帧头。"], result: "返回空闲/接收中/成功/错误等状态。", calls: "USART 接收任务 → Protocol_ParseByte()。", errors: "长度越界、状态重置不完整或错误帧未丢弃，会造成后续帧整体错位。" },
+                { name: "RS485_Printf()", analogy: "像把已经封好的包裹交给带方向扳手的司机。", purpose: "把协议或状态字符串交给 RS485 DMA 发送。", params: "字符串指针。", steps: ["检查字符串和长度。", "调用 USART1_DMA_Send()，由硬件层控制 DE。", "根据返回值决定是否重试或等待。"], result: "返回 DMA 是否成功启动。", calls: "协议响应 → RS485_Printf() → USART1_DMA_Send()。", errors: "协议层直接操作 PA1 会绕过硬件层的发送完成保护；发送忙时必须有明确的排队策略。" },
+                { name: "Protocol_HandleFrame()", analogy: "像收件窗口：验收合格的包裹才拆开，根据命令交给对应业务。", purpose: "把解析完成的帧转换为业务动作或响应。", params: "完整帧结构体/缓冲区。", steps: ["检查地址是否属于本机。", "根据命令分发到读、写或控制分支。", "检查参数范围，执行 APP 业务。", "构造成功/错误响应并发送。"], result: "产生业务状态变化和协议响应。", calls: "Protocol_ParseByte() 成功 → Protocol_HandleFrame()。", errors: "未检查长度和参数就执行写操作，会把通信错误放大成硬件或存储错误。" }
+            ]
+        },
+        adda: {
+            initialization: {
+                analogy: "ADC/DAC 像一座双向翻译站：ADC 把 PC0 上的连续电压翻译成 0~4095 的数字，DAC 再把数字翻译回 PA4 的电压。",
+                resources: ["PC0：板载 VR1 的 ADC0 通道 10", "PA4：DAC0_OUT0，12 位输出", "PC1：仅在 PA4 外接回 PC1 时用于 ADC1 通道 11 回读", "ADC DMA、TIMER3 触发和 APP_ADC 电压换算"],
+                steps: ["打开 ADC、GPIO、DAC、DMA 和 TIMER3 所需时钟。", "PC0 配成模拟输入，PA4 配成 DAC 模拟输出；若做回读，再确认 PA4 与 PC1 外部连线。", "设置 ADC 分辨率、采样时间、触发源和 DMA 目标缓冲区。", "设置 DAC 触发/输出缓冲和初始编码，最后用 APP 层把编码换算成浮点电压。"],
+                structure: [
+                    { name: "ADC 通道", setting: "PC0 → ADC0 channel 10", meaning: "告诉采样器去哪个“模拟插座”取电压；PC0 是板载接口，不要随意换成 PC1。" },
+                    { name: "DAC 编码", setting: "0~4095", meaning: "12 位刻度盘，0 接近 0 V，4095 接近参考电压。" },
+                    { name: "DMA/TIMER3", setting: "触发采样并搬运结果", meaning: "像自动取样员，按固定节拍取数，不让 CPU 每次亲自搬 ADC 结果。" }
+                ],
+                acceptance: ["转动 VR1 时 ADC_GetPC0Value() 编码随之变化。", "DAC_PA4_SetValue() 改变 PA4 输出，读回通道接线正确时 ADC 回读随之变化。", "APP_ADC_CodeToVoltage() 输出单位为 V 的浮点数，超过 4095 的输入被限制。"]
+            },
+            functions: [
+                { name: "ADC_Init()", analogy: "像给采样员安排工位、取样瓶和工作节拍。", purpose: "初始化板载 PC0 ADC 以及需要的采样/DMA 链路。", params: "无参数，使用板级固定通道。", steps: ["打开 ADC 和 GPIO 模拟输入时钟。", "配置 PC0/必要回读通道为模拟模式。", "设置分辨率、采样时间、触发源和 DMA 目标。", "使能 ADC 后开始连续或触发采样。"], result: "ADC 原始编码可以通过 ADC_GetPC0Value() 等接口读取。", calls: "System_Init() → ADC_Init()。", errors: "把 PC0 当成数字输入会得到错误采样；没有外接 PA4→PC1 时不能把 PC1 当板载第二个接口。" },
+                { name: "DAC_PA4_Init()", analogy: "像给电压输出旋钮安装刻度盘，并把 PA4 接到模拟输出通道。", purpose: "初始化 PA4/DAC0_OUT0。", params: "无参数。", steps: ["打开 DAC 和 GPIOA 时钟。", "把 PA4 设置为模拟模式，避免数字输入输出干扰。", "配置 DAC 通道、触发方式和输出缓冲。", "写入初始编码，建立确定的输出电压。"], result: "PA4 可以输出 12 位 DAC 电压。", calls: "System_Init() → DAC_PA4_Init()。", errors: "PA4 同时被配置成普通 GPIO 会失去 DAC 功能；初始化值未定义会造成上电电压跳变。" },
+                { name: "DAC_PA4_SetValue()", analogy: "像拧一个 4096 格的电子旋钮：写入数字刻度，PA4 输出相应模拟电平。", purpose: "更新 PA4 的 DAC 输出编码。", params: "value：0~4095 的 12 位编码。", steps: ["将输入值限制在 DAC 数据寄存器允许范围。", "把编码写入 DAC 数据保持寄存器。", "按配置的触发方式让输出更新。"], result: "PA4 输出电压随编码改变。", calls: "应用直接调用 HardWare/DAC 接口，不再增加重复 APP 转发。", errors: "超出 12 位范围、把 mV 当编码写入或 PA4 未接到回读通道，都会导致验证结果错误。" },
+                { name: "APP_ADC_CodeToVoltage()", analogy: "像把 ADC 的刻度读数翻译成电压单位：4095 格对应参考电压 3.3 V。", purpose: "将 12 位 ADC 编码换算成伏特浮点数。", params: "adc_code：0~4095 的原始编码。", steps: ["若编码大于 4095，先限制到满量程。", "执行 code × 3.3 / 4095 的比例换算。", "返回 float 电压值，不在底层 ADC 驱动里混入显示或协议逻辑。"], result: "返回以 V 为单位的浮点值。", calls: "APP_ADC_GetPC0Voltage() 或 DAC 回读业务调用。", errors: "把 4096 当分母、把 mV 和 V 混用或忘记限制异常编码，会造成量程和显示错误。" }
+            ]
+        },
+        oled: {
+            initialization: {
+                analogy: "软件 I²C OLED 像两个人共用一条黑板线：SCL 是节拍器，SDA 是数据线；双方只能把线拉低，松手后靠上拉电阻恢复高电平。",
+                resources: ["PB8：SCL，PB9：SDA", "GPIO 开漏输出与外部/板载上拉", "SSD1306 初始化命令、显存缓冲和刷新函数", "APP_OLED 行显示、数字显示和页面业务"],
+                steps: ["打开 GPIOB 时钟，将 PB8/PB9 配成开漏输出并确认释放时为高。", "发送 I²C START、设备地址和 OLED 初始化命令。", "设置显示方向、对比度、寻址模式并清空显存。", "APP 层写入显存后统一调用 OLED_Refresh()，不要每写一个字符都刷新整屏。"],
+                structure: [
+                    { name: "开漏", setting: "只能主动拉低，释放即高阻", meaning: "像把手从黑板线上拿开，不能强推高电平，避免主机和 OLED 同时对拉。" },
+                    { name: "SCL/SDA", setting: "PB8/PB9 + 上拉", meaning: "SCL 管节拍，SDA 管数据；高电平由上拉完成，低电平由当前设备拉低。" },
+                    { name: "显存缓冲", setting: "写缓冲 → OLED_Refresh()", meaning: "像先在草稿纸画完，再一次性把整页内容贴到屏幕。" }
+                ],
+                acceptance: ["逻辑分析仪能看到 START、8 bit 数据、ACK 和 STOP 对齐。", "SDA 在 SCL 高电平期间保持稳定，只有 START/STOP 允许改变。", "初始化后 OLED 清屏，APP 写入一行文字并刷新后能正确显示。"]
+            },
+            functions: [
+                { name: "OLED_Init()", analogy: "像给显示器通电、选择工作模式并告诉它屏幕坐标怎么解释。", purpose: "初始化 PB8/PB9 软件 I²C 和 OLED 控制器。", params: "无参数。", steps: ["配置 GPIO 开漏和初始释放状态。", "按时序发送 OLED 复位/电荷泵/寻址/对比度等命令。", "清空显存并关闭/打开显示控制。", "返回后等待 APP 写入显示内容。"], result: "OLED 控制器进入可接收显示数据的状态。", calls: "APP_OLED_Init() → OLED_Init()。", errors: "GPIO 推挽会造成总线争用；命令顺序或控制字节错误会导致屏幕不亮或显示错位。" },
+                { name: "I2C_Start()/I2C_Stop()", analogy: "像开会前敲门和散会关门：START 宣布一次会话开始，STOP 宣布总线释放。", purpose: "产生软件 I²C 的起始和停止条件。", params: "无参数，直接控制 PB8/PB9。", steps: ["START：先让 SCL 为高，再让 SDA 从高变低，最后拉低 SCL。", "STOP：先保持 SCL 为低，把 SDA 拉低；释放 SCL 为高后再释放 SDA，让 SDA 低到高。", "两者都必须遵守 SCL 高电平期间 SDA 的特殊变化规则。"], result: "OLED 能识别一笔 I²C 事务的边界。", calls: "OLED_WR_Byte() → I2C_Start()/I2C_Stop()。", errors: "SDA/SCL 顺序颠倒会把普通数据误判成 START/STOP；没有释放总线会导致下一次事务卡死。" },
+                { name: "Send_Byte()", analogy: "像沿着八个格子依次递送一位位货物：先送最高位，SCL 高电平时让接收方取货。", purpose: "通过软件 I²C 发送一个字节并等待从机 ACK。", params: "dat：待发送的 8 位数据。", steps: ["从 bit7 到 bit0 依次设置 SDA。", "每一位先准备数据，再释放/拉低 SCL 形成时钟脉冲。", "发送完 8 位后释放 SDA，把第 9 个时钟交给 OLED 拉低 ACK。", "根据 ACK 结果决定本次字节是否被接收。"], result: "一个完整字节和 ACK 周期被发送。", calls: "OLED_WR_Byte() → Send_Byte()。", errors: "在 SCL 高电平中途改变 SDA、ACK 时主机仍强推高或位序反了，都会造成地址/命令错误。" },
+                { name: "OLED_Refresh()", analogy: "像把画好的草稿整页搬到真正的电子屏上，搬完后屏幕才看到新内容。", purpose: "把显存缓冲区逐页写入 OLED 控制器。", params: "无参数，使用全局显存缓冲。", steps: ["逐页设置页地址和列地址。", "发送数据控制字节和当前页的显存数据。", "每页完成后重复 I²C 事务，直到整屏传输结束。", "返回 APP，等待下一次刷新。"], result: "屏幕显示与显存缓冲同步。", calls: "APP_OLED_ShowLine*/APP_OLED_ShowNumber() → OLED_Refresh()。", errors: "刷新频率过高会占用主循环；坐标越界、显存页地址错误或在传输中修改缓冲区会造成撕裂。" }
+            ]
+        }
+    };
+
+    /* UART 第一批源码级讲授样板：把一次发送从 APP 一直追到 PA9 波形。 */
+    var sourceFlowGuides = {
+        uart: {
+            title: "源码级流程：USART0 TX DMA 一次发送到底发生了什么",
+            lead: "这部分不把 DMA 说成一句“自动发送”。我们沿着当前工程真实源码走一遍：字符串怎样进入 APP，怎样变成内存地址和传输数量，DMA 怎样把数据送进 USART0 数据寄存器，以及为什么 DMA 完成后还必须继续检查 USART0 的 TC 标志。",
+            hardwareFlow: ["APP My_Printf()", "USART0_DMA_Send()", "DMA1 CH7", "USART0 DATA", "PA9 TX"],
+            functions: [
+                {
+                    name: "My_Printf()",
+                    file: "Function/APP_UART.c",
+                    signature: "uint8_t My_Printf(const char *string)",
+                    analogy: "它像发送窗口的收件员：先确认包裹地址和重量有效，再把字符串的起始地址与长度交给 DMA 运输队；它自己不搬运每一个字节。",
+                    source: [
+                        "uint8_t My_Printf(const char *string)",
+                        "{",
+                        "    uint32_t length;",
+                        "",
+                        "    if (string == 0)",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    length = (uint32_t)strlen(string);",
+                        "    if ((length == 0U) || (length > 0xFFFFU))",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    return USART0_DMA_Send((const uint8_t *)string, (uint16_t)length);",
+                        "}"
+                    ],
+                    flow: [
+                        { title: "进入函数：接收字符串首地址", condition: "调用者传入一个以 \\0 结束的字符串指针。", action: "函数没有复制字符串，也没有创建新的发送缓冲区，只把 string 保存为后续长度计算和 DMA 使用的入口。", state: "此时 DMA 尚未启动，原字符串所在内存必须在发送完成前保持有效。", next: "进入空指针检查。" },
+                        { title: "第一道门：检查 string 是否为空", condition: "当 string == 0 时，调用者没有提供有效内存地址。", action: "立即返回 0U，不调用 strlen()，避免访问无效地址。", state: "没有产生任何 USART/DMA 动作，发送请求被拒绝。", next: "只有 string 非空时才计算长度。" },
+                        { title: "计算传输数量：strlen() 不包含终止符", condition: "string 非空。", action: "strlen() 从首地址开始逐字节查找 \\0，得到真正需要发送的字符数量；终止符只用于 CPU 判断字符串结束，不发送到串口。", state: "length 变成 DMA 需要的“搬运次数”，而不是字符串数组容量。", next: "进入长度范围检查。" },
+                        { title: "第二道门：确认 length 能放入 uint16_t", condition: "length == 0U 或 length > 0xFFFFU。", action: "空字符串没有有效数据，过长字符串无法放进 USART0_DMA_Send() 的 16 位 length 参数，函数返回 0U。", state: "DMA 仍未启动，调用者可以根据返回值决定丢弃、拆包或稍后重试。", next: "只有长度合法时才进入硬件层。" },
+                        { title: "交接给硬件层：指针转换和长度传递", condition: "string 非空且长度位于 1~65535。", action: "把 char 指针转换为 uint8_t 指针，把长度转换为 uint16_t，再调用 USART0_DMA_Send()。", state: "APP 层的任务结束；后续是否忙、DMA 是否完成、TC 是否置位由 USART 硬件层负责。", next: "返回 USART0_DMA_Send() 的启动结果。" }
+                    ],
+                    branches: [
+                        { symptom: "string == 0", result: "返回 0U；没有读取内存，没有产生串口波形。" },
+                        { symptom: "length == 0U 或超过 0xFFFFU", result: "返回 0U；说明请求没有进入 DMA，不代表硬件发送失败。" },
+                        { symptom: "参数合法但 USART0 DMA 正忙", result: "由 USART0_DMA_Send() 返回 0U；上层需要保留数据并重试，不能覆盖正在发送的缓冲区。" },
+                        { symptom: "参数合法且 DMA 空闲", result: "进入 USART0_DMA_Send()，返回 1U 只表示发送已经启动。" }
+                    ],
+                    verification: ["传入 NULL，确认函数返回 0，PA9 没有波形。", "传入空字符串，确认函数返回 0。", "传入 Hello world!，观察函数返回 1，并在串口助手看到 13 个字符而不是多出的 \\0。", "在 DMA 忙时再次调用，确认第二次调用不会覆盖第一次发送缓冲区。"]
+                },
+                {
+                    name: "USART0_DMA_Send()",
+                    file: "HardWare/USART/USART.c",
+                    signature: "uint8_t USART0_DMA_Send(const uint8_t *data, uint16_t length)",
+                    analogy: "它像给传送带装货：先确认货物地址和传送带空闲，再关掉旧配置、清理旧回执、登记新货物地址和数量，最后同时打开 USART 请求和 DMA 通道。",
+                    source: [
+                        "uint8_t USART0_DMA_Send(const uint8_t *data, uint16_t length)",
+                        "{",
+                        "    if ((data == 0) || (length == 0U))",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if (USART0_DMA_IsBusy() != 0U)",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    dma_channel_disable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);",
+                        "    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_DISABLE);",
+                        "    usart0_dma_clear_flags();",
+                        "    dma_memory_address_config(USART0_TX_DMA,",
+                        "                              USART0_TX_DMA_CHANNEL,",
+                        "                              DMA_MEMORY_0,",
+                        "                              (uint32_t)data);",
+                        "    dma_transfer_number_config(USART0_TX_DMA,",
+                        "                               USART0_TX_DMA_CHANNEL,",
+                        "                               length);",
+                        "",
+                        "    usart_flag_clear(USART0, USART_FLAG_TC);",
+                        "    s_usart0_dma_tx_busy = 1U;",
+                        "    usart_dma_transmit_config(USART0, USART_TRANSMIT_DMA_ENABLE);",
+                        "    dma_channel_enable(USART0_TX_DMA, USART0_TX_DMA_CHANNEL);",
+                        "",
+                        "    return 1U;",
+                        "}"
+                    ],
+                    flow: [
+                        { title: "进入函数：接收数据起点和数量", condition: "APP 已经完成字符串检查，传入 data 和 length。", action: "data 表示 DMA 从内存哪里取第一个字节，length 表示总共搬运多少个 8 位数据。", state: "DMA 通道可能还保留上一笔传输的状态，因此不能直接打开。", next: "先做参数检查。" },
+                        { title: "步骤 1：拒绝无效数据", condition: "data == 0 或 length == 0U。", action: "返回 0U，函数在这里结束，不访问 DMA 寄存器，也不改变 busy。", state: "硬件保持原状；调用者知道本次发送没有启动。", next: "参数有效才检查通道是否空闲。" },
+                        { title: "步骤 2：确认上一笔传输是否结束", condition: "调用 USART0_DMA_IsBusy()。它会读取软件 busy、DMA 错误/完成标志以及 USART TC。", action: "如果仍在发送，返回 0U；这样新的 data 不会覆盖 DMA 正在读取的旧缓冲区。", state: "同一个 DMA1 CH7 在同一时刻只服务一笔发送。", next: "只有 IsBusy() 返回 0 才能重新装载 DMA。" },
+                        { title: "步骤 3：关闭旧 DMA 通道", condition: "确认 DMA 空闲或上一笔已经由 IsBusy() 收尾。", action: "dma_channel_disable() 先关掉 DMA1 CH7，防止配置内存地址和数量时仍有 DMA 请求进入。", state: "传送带停止，接下来可以安全修改装货单。", next: "关闭 USART 到 DMA 的请求源。" },
+                        { title: "步骤 4：关闭 USART DMA 发送请求", condition: "DMA 通道已经关闭。", action: "usart_dma_transmit_config(...DISABLE) 暂时切断 USART0 对 DMA 的请求。", state: "USART0 即使有发送事件，也不会在配置中途要求 DMA 取数。", next: "清理 DMA 历史回执。" },
+                        { title: "步骤 5：清理上一笔 DMA 标志", condition: "旧标志可能来自上一笔完成、半传输或错误。", action: "usart0_dma_clear_flags() 清除 FEE、SDE、TAE、HTF 和 FTF，避免新传输一启动就被误判为完成或错误。", state: "DMA 状态回到干净起点，但还没有装入本次 data。", next: "写入本次内存地址。" },
+                        { title: "步骤 6：把 data 变成 DMA 内存起始地址", condition: "DMA 通道关闭、历史标志清空。", action: "dma_memory_address_config() 将 data 指针写入 DMA_MEMORY_0；DMA 从这个地址读取第一个字节。", state: "DMA 知道“货物放在哪个仓库”，并且内存地址递增由初始化时的 memory_inc 决定。", next: "写入传输数量。" },
+                        { title: "步骤 7：写入 length", condition: "内存起始地址已经登记。", action: "dma_transfer_number_config() 写入 length，DMA 每完成一次外设传输就减少剩余数量，归零时产生 FTF。", state: "DMA 知道“要搬几件货”，但请求链路仍未打开。", next: "清除 USART0 的 TC。" },
+                        { title: "步骤 8：清除 USART TC", condition: "DMA 地址和数量已经准备好。", action: "清除 USART_FLAG_TC，把“上一次发送完成”与“本次发送完成”分开。", state: "后续只有本次数据真正移出 USART 发送器，TC 才能重新表示完成。", next: "设置软件 busy。" },
+                        { title: "步骤 9：设置 busy 软件门闩", condition: "本次硬件参数已经完整装载。", action: "s_usart0_dma_tx_busy = 1U，阻止其他调用者在本次传输结束前重入同一通道。", state: "软件层宣布“发送已经占用 USART0 TX DMA”。", next: "打开 USART DMA 请求。" },
+                        { title: "步骤 10：闭合请求链路并启动", condition: "busy 已置 1，DMA 地址和数量有效。", action: "先使能 USART0 TX DMA 请求，再使能 DMA1 CH7；USART 请求到来后，DMA 从 data 取 8 位数据写入 USART0 DATA。", state: "数据开始沿 `内存 → DMA1 CH7 → USART0 DATA → PA9 TX` 流动。", next: "返回启动成功。" },
+                        { title: "步骤 11：返回 1U", condition: "DMA 通道已经打开。", action: "return 1U 表示启动配置成功，不等待整帧发送结束。", state: "调用者可以回到主循环，但 data 缓冲区在 busy 清零前不能释放或改写。", next: "后续由 USART0_DMA_IsBusy() 轮询完成。" }
+                    ],
+                    branches: [
+                        { symptom: "data == 0 或 length == 0U", result: "在第 1 步直接返回 0U，DMA 不会启动。" },
+                        { symptom: "USART0_DMA_IsBusy() != 0U", result: "在第 2 步直接返回 0U，旧传输保持不动，新数据必须等待。" },
+                        { symptom: "配置成功并打开 DMA", result: "返回 1U；这是“启动成功”，不是“物理发送完成”。" },
+                        { symptom: "DMA 后续出现错误标志", result: "下一次调用 USART0_DMA_IsBusy() 时进入错误收尾路径，清理通道并释放 busy。" }
+                    ],
+                    verification: ["用示波器观察 PA9：调用返回后才出现串口波形。", "在 dma_channel_enable() 前后打印 busy，确认启动前为 0、启动后为 1。", "观察 DMA1 CH7 的传输数量从 length 递减到 0，但不要把这一步当作 TC 完成。", "在发送过程中修改 data 缓冲区，观察串口内容变化，说明 DMA 直接读取调用者提供的内存。"]
+                },
+                {
+                    name: "USART0_DMA_IsBusy()",
+                    file: "HardWare/USART/USART.c",
+                    signature: "uint8_t USART0_DMA_IsBusy(void)",
+                    analogy: "它像运输调度员的三道验收：先看传送带有没有故障，再看货物是否搬完，最后确认最后一件货是否真的离开了 USART 发射口。三道都通过，才允许下一车进场。",
+                    source: [
+                        "uint8_t USART0_DMA_IsBusy(void)",
+                        "{",
+                        "    if (s_usart0_dma_tx_busy == 0U)",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if ((dma_flag_get(USART0_TX_DMA,",
+                        "                      USART0_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_FEE) != RESET) ||",
+                        "        (dma_flag_get(USART0_TX_DMA,",
+                        "                      USART0_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_SDE) != RESET) ||",
+                        "        (dma_flag_get(USART0_TX_DMA,",
+                        "                      USART0_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_TAE) != RESET))",
+                        "    {",
+                        "        usart0_dma_tx_finish();",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if (dma_flag_get(USART0_TX_DMA,",
+                        "                     USART0_TX_DMA_CHANNEL,",
+                        "                     DMA_FLAG_FTF) == RESET)",
+                        "    {",
+                        "        return 1U;",
+                        "    }",
+                        "",
+                        "    if (usart_flag_get(USART0, USART_FLAG_TC) == RESET)",
+                        "    {",
+                        "        return 1U;",
+                        "    }",
+                        "",
+                        "    usart0_dma_tx_finish();",
+                        "    return 0U;",
+                        "}"
+                    ],
+                    flow: [
+                        { title: "入口先看软件 busy", condition: "s_usart0_dma_tx_busy == 0U。", action: "直接返回 0U，说明软件记录中没有正在进行的 USART0 DMA 发送。", state: "不读取后面的 DMA/USART 标志，避免把空闲状态误解释为正在发送。", next: "busy 为 1 时才进入硬件完成判断。" },
+                        { title: "第一道验收：检查 DMA 错误标志", condition: "FEE、SDE 或 TAE 任意一个为 SET。", action: "调用 usart0_dma_tx_finish()：关闭 USART DMA 请求、关闭 DMA1 CH7、清理所有 DMA 标志、把 busy 清零。", state: "本次发送按错误结束，调用者得到 0U；旧通道被收回，下一次可以重新启动。", next: "没有错误才检查 DMA FTF。" },
+                        { title: "第二道验收：检查 DMA FTF", condition: "DMA_FLAG_FTF == RESET。", action: "返回 1U，表示 DMA 还没有把 length 个数据全部写入 USART0 DATA。", state: "内存中仍有数据未交给 USART，data 缓冲区绝对不能复用。", next: "只有 FTF 置位才检查 USART TC。" },
+                        { title: "第三道验收：检查 USART TC", condition: "DMA FTF 已经置位，但 USART_FLAG_TC == RESET。", action: "返回 1U。DMA 已经没有数据可搬，但 USART 可能仍在发送最后一个字节的停止位。", state: "此时如果释放/覆盖缓冲区或切换总线方向，物理帧尾可能被破坏。", next: "TC 置位才执行最终收尾。" },
+                        { title: "最终收尾：关闭请求并释放 busy", condition: "DMA FTF 和 USART TC 都已置位。", action: "调用 usart0_dma_tx_finish()，关闭请求和通道、清除历史标志、把 busy 清零。", state: "DMA1 CH7 和 USART0 TX 发送资源重新可用。", next: "返回 0U，告诉调用者发送链路已经完整结束。" }
+                    ],
+                    branches: [
+                        { symptom: "busy == 0", result: "返回 0U；空闲，不代表刚刚完成错误。" },
+                        { symptom: "DMA 错误标志置位", result: "先收尾再返回 0U；本次传输按异常结束。" },
+                        { symptom: "DMA FTF 未置位", result: "返回 1U；数据还没全部进入 USART0 DATA。" },
+                        { symptom: "DMA FTF 已置位但 USART TC 未置位", result: "返回 1U；DMA 已结束，串口物理发送尚未结束。" },
+                        { symptom: "FTF 和 TC 都置位", result: "执行最终收尾并返回 0U；下一次发送可以安全使用 DMA1 CH7。" }
+                    ],
+                    verification: ["发送长字符串时分别观察 DMA 传输计数和 PA9，确认计数归零早于最后一个停止位结束。", "在 DMA FTF 已置位、TC 未置位的窗口检查 busy，确认仍为 1。", "等待 busy 变为 0 后再复用发送缓冲区，确认串口帧尾不丢失。", "人为制造 DMA 错误标志，确认函数会关闭通道、清标志并释放 busy。"]
+                },
+                {
+                    name: "USART1_DMA_Send()",
+                    file: "HardWare/USART/USART.c",
+                    signature: "uint8_t USART1_DMA_Send(const uint8_t *data, uint16_t length)",
+                    analogy: "它和 USART0 DMA 使用同一套运输逻辑，但 RS485 多了一扇方向门：开门前总线处于接收，发送前必须把 PA1 拉高，完整发完后才允许切回接收。",
+                    source: [
+                        "uint8_t USART1_DMA_Send(const uint8_t *data, uint16_t length)",
+                        "{",
+                        "    if ((data == 0) || (length == 0U))",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if (USART1_DMA_IsBusy() != 0U)",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    dma_channel_disable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);",
+                        "    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_DISABLE);",
+                        "    usart1_dma_clear_flags();",
+                        "    dma_memory_address_config(USART1_TX_DMA,",
+                        "                              USART1_TX_DMA_CHANNEL,",
+                        "                              DMA_MEMORY_0,",
+                        "                              (uint32_t)data);",
+                        "    dma_transfer_number_config(USART1_TX_DMA,",
+                        "                               USART1_TX_DMA_CHANNEL,",
+                        "                               length);",
+                        "",
+                        "    usart_flag_clear(USART1, USART_FLAG_TC);",
+                        "    RS485_DE_SetTransmit();",
+                        "    s_usart1_dma_tx_busy = 1U;",
+                        "    usart_dma_transmit_config(USART1, USART_TRANSMIT_DMA_ENABLE);",
+                        "    dma_channel_enable(USART1_TX_DMA, USART1_TX_DMA_CHANNEL);",
+                        "",
+                        "    return 1U;",
+                        "}"
+                    ],
+                    flow: [
+                        { title: "先复用 USART0 的安全门槛", condition: "data/length 无效，或 USART1_DMA_IsBusy() 仍返回 1。", action: "原样拒绝本次请求，不改变 PA1，不触碰正在发送的 DMA0 CH6。", state: "总线方向和旧传输保持不变。", next: "只有链路空闲且参数有效才准备新帧。" },
+                        { title: "清理 DMA0 CH6 的旧事务", condition: "确认 USART1 DMA 空闲。", action: "关闭 DMA0 CH6、关闭 USART1 DMA 请求、清除 FEE/SDE/TAE/HTF/FTF。", state: "传送带停止并回到干净状态。", next: "登记数据地址和长度。" },
+                        { title: "装载本帧数据", condition: "DMA0 CH6 已停止。", action: "把 data 写入 memory0_addr，把 length 写入 number；DMA 方向为 memory to peripheral，目标固定为 USART1 DATA。", state: "DMA 知道要从哪里取多少字节。", next: "清除 USART1 TC 并切换 RS485 方向。" },
+                        { title: "打开 RS485 发送方向", condition: "DMA 参数已经装载，尚未发出本帧数据。", action: "先清 USART1 TC，再调用 RS485_DE_SetTransmit() 把 PA1 拉高，让收发器连接到发送驱动器。", state: "PA1 高、RS485 进入发送状态；此时才允许 DMA 产生数据波形。", next: "设置 busy 并闭合 DMA 请求链路。" },
+                        { title: "启动 DMA0 CH6", condition: "PA1 已经为发送电平。", action: "设置 busy，打开 USART1 TX DMA 请求，再使能 DMA0 CH6。", state: "数据沿 `内存 → DMA0 CH6 → USART1 DATA → PA2 TX → RS485 总线` 流动。", next: "返回启动成功，完成判断交给 USART1_DMA_IsBusy()。" },
+                        { title: "返回与 USART0 相同的语义", condition: "DMA 通道启动成功。", action: "return 1U 只表示 DMA 启动；PA1 不能因为函数返回就马上拉低。", state: "PA1 必须保持发送，直到 DMA FTF 和 USART1 TC 都完成。", next: "由忙状态函数执行最终收尾。" }
+                    ],
+                    branches: [
+                        { symptom: "参数无效或 USART1 DMA 忙", result: "返回 0U，PA1 不改变，旧 RS485 帧继续发送。" },
+                        { symptom: "启动成功", result: "返回 1U，PA1 保持高电平，等待 DMA 和 USART1 TC。" },
+                        { symptom: "DMA/USART1 完成", result: "由 USART1_DMA_IsBusy() 调用 usart1_dma_tx_finish() 拉低 PA1 并清 busy。" }
+                    ],
+                    verification: ["发送前测量 PA1，应从接收电平切换到发送电平。", "观察 PA2 和 RS485 A/B 线，确认 PA1 高电平覆盖完整数据帧。", "确认 DMA FTF 出现后 PA1 仍保持发送，直到 USART1 TC 置位。", "发送完成后确认 PA1 回到接收电平，下一帧可以被接收。"]
+                },
+                {
+                    name: "USART1_DMA_IsBusy()",
+                    file: "HardWare/USART/USART.c",
+                    signature: "uint8_t USART1_DMA_IsBusy(void)",
+                    analogy: "它是 RS485 总线的放行员：只有确认 DMA 搬完、USART 最后一位发完，才把 PA1 从发送扳回接收；否则下一台设备可能还没等到总线释放。",
+                    source: [
+                        "uint8_t USART1_DMA_IsBusy(void)",
+                        "{",
+                        "    if (s_usart1_dma_tx_busy == 0U)",
+                        "    {",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if ((dma_flag_get(USART1_TX_DMA,",
+                        "                      USART1_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_FEE) != RESET) ||",
+                        "        (dma_flag_get(USART1_TX_DMA,",
+                        "                      USART1_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_SDE) != RESET) ||",
+                        "        (dma_flag_get(USART1_TX_DMA,",
+                        "                      USART1_TX_DMA_CHANNEL,",
+                        "                      DMA_FLAG_TAE) != RESET))",
+                        "    {",
+                        "        usart1_dma_tx_finish();",
+                        "        return 0U;",
+                        "    }",
+                        "",
+                        "    if (dma_flag_get(USART1_TX_DMA,",
+                        "                     USART1_TX_DMA_CHANNEL,",
+                        "                     DMA_FLAG_FTF) == RESET)",
+                        "    {",
+                        "        return 1U;",
+                        "    }",
+                        "",
+                        "    if (usart_flag_get(USART1, USART_FLAG_TC) == RESET)",
+                        "    {",
+                        "        return 1U;",
+                        "    }",
+                        "",
+                        "    usart1_dma_tx_finish();",
+                        "    return 0U;",
+                        "}"
+                    ],
+                    flow: [
+                        { title: "busy 为 0：总线已经空闲", condition: "s_usart1_dma_tx_busy == 0U。", action: "直接返回 0U，不修改 PA1。", state: "RS485 方向已经由上一次收尾逻辑决定，当前函数不重复拉电平。", next: "busy 为 1 才继续判断硬件。" },
+                        { title: "检查 DMA0 CH6 错误", condition: "FEE、SDE 或 TAE 任意一个置位。", action: "调用 usart1_dma_tx_finish()，关闭 DMA 请求和通道，清除标志，调用 RS485_DE_SetReceive() 拉低 PA1，最后清 busy。", state: "即使异常，也不能让 RS485 永远占用发送方向。", next: "异常路径返回 0U。" },
+                        { title: "等待 DMA FTF", condition: "没有错误，但 FTF == RESET。", action: "返回 1U，说明内存中仍有数据没有交给 USART1。", state: "PA1 继续保持发送，数据缓冲区不可复用。", next: "FTF 置位后检查 USART1 TC。" },
+                        { title: "等待 USART1 TC", condition: "FTF 已置位，但 TC == RESET。", action: "返回 1U，说明 DMA 已经交完最后一个字节，但 USART1 仍可能在发送停止位。", state: "PA1 仍然为发送，避免切换方向截断帧尾。", next: "TC 置位后才允许释放 RS485。" },
+                        { title: "完成收尾并释放总线", condition: "FTF 和 TC 都置位。", action: "usart1_dma_tx_finish() 关闭请求、关闭 DMA、清标志、拉低 PA1、清 busy。", state: "RS485 收发器回到接收，其他设备可以重新竞争总线。", next: "返回 0U。" }
+                    ],
+                    branches: [
+                        { symptom: "busy == 0", result: "返回 0U；总线当前空闲。" },
+                        { symptom: "DMA 错误", result: "释放 PA1 后返回 0U；异常帧不再继续占用总线。" },
+                        { symptom: "DMA 未完成或 USART TC 未完成", result: "返回 1U；PA1 保持发送。" },
+                        { symptom: "DMA 和 USART 都完成", result: "PA1 拉低、busy 清零，返回 0U。" }
+                    ],
+                    verification: ["用逻辑分析仪同时抓 PA1、PA2 和总线，验证 PA1 的高电平覆盖完整帧。", "分别标记 DMA FTF 和 USART TC 出现时刻，确认二者不是同一个事件。", "确认异常路径也会拉低 PA1，避免 RS485 总线被永久占用。"]
+                }
+            ]
         }
     };
 
@@ -606,11 +1188,268 @@
         parent.appendChild(callout);
     }
 
+    function addTeachingContract(parent, item) {
+        var contract = createElement("div", "grid grid-2");
+        var entries = [
+            ["进入前先确认", item.params],
+            ["源码执行主线", "按照下面的步骤从上到下执行：" + item.steps.join(" → ")],
+            ["完成后观察", item.result],
+            ["下一层交接", item.calls]
+        ];
+
+        entries.forEach(function (entry) {
+            var card = createElement("article", "info-card");
+            card.appendChild(createElement("h3", "", entry[0]));
+            card.appendChild(createElement("p", "", entry[1]));
+            contract.appendChild(card);
+        });
+        parent.appendChild(contract);
+    }
+
+    function addDetailedInitialization(parent, initialization) {
+        var title = createElement("h3", "section-subtitle", "硬件初始化：先把硬件接通，再让代码运行");
+        parent.appendChild(title);
+
+        var analogy = createElement("div", "analogy-card");
+        analogy.appendChild(createElement("strong", "", "先用一句话建立画面"));
+        analogy.appendChild(createElement("p", "", initialization.analogy));
+        parent.appendChild(analogy);
+
+        var resourceCard = createElement("div", "info-card");
+        resourceCard.appendChild(createElement("h3", "", "本节硬件资源清单"));
+        var resourceMap = createElement("div", "source-map");
+        initialization.resources.forEach(function (resource) {
+            resourceMap.appendChild(createElement("span", "", resource));
+        });
+        resourceCard.appendChild(resourceMap);
+        parent.appendChild(resourceCard);
+
+        var flow = createElement("div", "flow");
+        initialization.steps.forEach(function (step, index) {
+            flow.appendChild(createElement("div", "flow-box", step));
+            if (index < initialization.steps.length - 1) {
+                flow.appendChild(createElement("div", "flow-arrow", "→"));
+            }
+        });
+        parent.appendChild(flow);
+
+        parent.appendChild(createElement("h4", "", "把初始化流程逐步讲清楚"));
+        var initializationTrace = createElement("div", "trace");
+        initialization.steps.forEach(function (step, index) {
+            var traceItem = createElement("div", "trace-item");
+            var detail = createElement("div", "");
+            detail.appendChild(createElement("h3", "", "第 " + (index + 1) + " 步：" + step));
+
+            var purpose = index === 0
+                ? "讲授重点：先确认前置资源或时钟已经准备好，后面的寄存器配置才有落点。"
+                : index === initialization.steps.length - 1
+                    ? "讲授重点：最后不要只看函数返回，要用引脚电平、状态标志或实际外设现象完成验收。"
+                    : "讲授重点：把这一动作和原理图、复用号、结构体字段或上一步产生的状态对应起来。";
+            detail.appendChild(createElement("p", "", purpose));
+            traceItem.appendChild(detail);
+            initializationTrace.appendChild(traceItem);
+        });
+        parent.appendChild(initializationTrace);
+
+        var structureTitle = createElement("h4", "", "初始化结构体/配置项怎么读");
+        parent.appendChild(structureTitle);
+        var tableWrap = createElement("div", "table-wrap");
+        var table = document.createElement("table");
+        var thead = document.createElement("thead");
+        var headerRow = document.createElement("tr");
+        ["字段或对象", "本工程设置", "形象化含义"].forEach(function (heading) {
+            headerRow.appendChild(createElement("th", "", heading));
+        });
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+        var tbody = document.createElement("tbody");
+        initialization.structure.forEach(function (item) {
+            var row = document.createElement("tr");
+            row.appendChild(createElement("td", "", item.name));
+            row.appendChild(createElement("td", "", item.setting));
+            row.appendChild(createElement("td", "", item.meaning));
+            tbody.appendChild(row);
+        });
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        parent.appendChild(tableWrap);
+
+        var acceptance = createElement("div", "exercise-board");
+        acceptance.appendChild(createElement("h3", "", "初始化完成后看什么现象"));
+        addList(acceptance, initialization.acceptance, true);
+        parent.appendChild(acceptance);
+    }
+
+    function addFunctionDetails(parent, functions) {
+        parent.appendChild(createElement("h3", "section-subtitle", "函数拆解：像沿着传送带看源码")).setAttribute("data-detail-section", "functions");
+        var intro = createElement("p", "section-lead", "讲函数时不要只读函数名。每个函数都按四个问题追踪：从哪里进入、按什么顺序执行、执行后改变了什么、结果交给哪一层。下面的卡片先给出整体闭环，再展开逐步流程。");
+        parent.appendChild(intro);
+
+        var grid = createElement("div", "grid grid-2");
+        functions.forEach(function (item) {
+            var card = createElement("article", "info-card");
+            card.appendChild(createElement("h3", "", item.name));
+
+            var analogy = createElement("div", "analogy-card");
+            analogy.appendChild(createElement("strong", "", "形象比喻"));
+            analogy.appendChild(createElement("p", "", item.analogy));
+            card.appendChild(analogy);
+
+            var purpose = createElement("p", "");
+            purpose.appendChild(createElement("strong", "", "函数用途："));
+            purpose.appendChild(document.createTextNode(item.purpose));
+            card.appendChild(purpose);
+
+            var params = createElement("p", "");
+            params.appendChild(createElement("strong", "", "输入参数："));
+            params.appendChild(document.createTextNode(item.params));
+            card.appendChild(params);
+
+            addTeachingContract(card, item);
+
+            card.appendChild(createElement("h4", "", "源码执行轨迹：按代码顺序追踪"));
+
+            var trace = createElement("div", "trace");
+            item.steps.forEach(function (step, index) {
+                var traceItem = createElement("div", "trace-item");
+                var detail = createElement("div", "");
+                detail.appendChild(createElement("h3", "", "第 " + (index + 1) + " 步"));
+                detail.appendChild(createElement("p", "", step));
+                traceItem.appendChild(detail);
+                trace.appendChild(traceItem);
+            });
+            card.appendChild(trace);
+
+            var result = createElement("div", "cause-chain");
+            [
+                ["输出/副作用", item.result],
+                ["调用关系", item.calls],
+                ["常见错误", item.errors]
+            ].forEach(function (entry) {
+                var line = document.createElement("div");
+                line.appendChild(createElement("strong", "", entry[0] + "："));
+                line.appendChild(document.createTextNode(entry[1]));
+                result.appendChild(line);
+            });
+            card.appendChild(result);
+            grid.appendChild(card);
+        });
+        parent.appendChild(grid);
+    }
+
+    function addSourceFlowDetails(parent, guide) {
+        parent.appendChild(createElement("h3", "section-subtitle", guide.title));
+        parent.appendChild(createElement("p", "section-lead", guide.lead));
+
+        var hardwareFlow = createElement("div", "flow");
+        guide.hardwareFlow.forEach(function (item, index) {
+            hardwareFlow.appendChild(createElement("div", "flow-box", item));
+            if (index < guide.hardwareFlow.length - 1) {
+                hardwareFlow.appendChild(createElement("div", "flow-arrow", "→"));
+            }
+        });
+        parent.appendChild(hardwareFlow);
+
+        guide.functions.forEach(function (item, functionIndex) {
+            var functionCard = createElement("article", "section-card");
+            functionCard.appendChild(createElement("h3", "", "第 " + (functionIndex + 1) + " 段：" + item.name));
+
+            var sourceMap = createElement("div", "source-map");
+            sourceMap.appendChild(createElement("span", "", item.file));
+            sourceMap.appendChild(createElement("span", "", item.signature));
+            functionCard.appendChild(sourceMap);
+
+            var analogy = createElement("div", "analogy-card");
+            analogy.appendChild(createElement("strong", "", "先建立这段代码的画面"));
+            analogy.appendChild(createElement("p", "", item.analogy));
+            functionCard.appendChild(analogy);
+
+            addCode(functionCard, item.file + " · 当前工程真实源码", item.source);
+
+            functionCard.appendChild(createElement("h4", "", "按照源码顺序追踪执行"));
+            var trace = createElement("div", "trace");
+            item.flow.forEach(function (step) {
+                var traceItem = createElement("div", "trace-item");
+                var detail = createElement("div", "");
+                detail.appendChild(createElement("h3", "", step.title));
+
+                var condition = document.createElement("p");
+                condition.appendChild(createElement("strong", "", "进入条件："));
+                condition.appendChild(document.createTextNode(step.condition));
+                detail.appendChild(condition);
+
+                var action = document.createElement("p");
+                action.appendChild(createElement("strong", "", "代码动作："));
+                action.appendChild(document.createTextNode(step.action));
+                detail.appendChild(action);
+
+                var state = document.createElement("p");
+                state.appendChild(createElement("strong", "", "状态变化："));
+                state.appendChild(document.createTextNode(step.state));
+                detail.appendChild(state);
+
+                var next = document.createElement("p");
+                next.appendChild(createElement("strong", "", "下一步："));
+                next.appendChild(document.createTextNode(step.next));
+                detail.appendChild(next);
+
+                traceItem.appendChild(detail);
+                trace.appendChild(traceItem);
+            });
+            functionCard.appendChild(trace);
+
+            functionCard.appendChild(createElement("h4", "", "所有返回路径都从这里解释"));
+            var branches = createElement("div", "debug-list");
+            item.branches.forEach(function (branch) {
+                var branchCard = createElement("div", "debug-item");
+                branchCard.appendChild(createElement("strong", "", branch.symptom));
+                branchCard.appendChild(createElement("span", "", branch.result));
+                branches.appendChild(branchCard);
+            });
+            functionCard.appendChild(branches);
+
+            var verification = createElement("div", "exercise-board");
+            verification.appendChild(createElement("h3", "", "如何验证这段流程"));
+            addList(verification, item.verification, true);
+            functionCard.appendChild(verification);
+            parent.appendChild(functionCard);
+        });
+    }
+
+    function revealContainingSection(target) {
+        var revealOwner = target.closest("[data-reveal]");
+        if (revealOwner) {
+            revealOwner.classList.add("is-visible");
+        }
+    }
+
     function renderGuide() {
         var body = document.body;
         var lectureId = body.getAttribute("data-lecture-id");
         var guide = guides[lectureId];
+        var detailedGuide = detailedGuides[lectureId];
         var main = document.querySelector("main");
+
+        var inlineInitializationTarget = document.querySelector("[data-lecture-init-anchor=\"" + lectureId + "\"]");
+        if (inlineInitializationTarget && detailedGuide &&
+            inlineInitializationTarget.getAttribute("data-lecture-rendered") !== "true") {
+            inlineInitializationTarget.setAttribute("data-lecture-rendered", "true");
+            revealContainingSection(inlineInitializationTarget);
+            addDetailedInitialization(inlineInitializationTarget, detailedGuide.initialization);
+        }
+
+        var inlineTarget = document.querySelector("[data-lecture-anchor=\"" + lectureId + "\"]");
+        if (inlineTarget && sourceFlowGuides[lectureId]) {
+            if (inlineTarget.getAttribute("data-lecture-rendered") === "true") {
+                return;
+            }
+
+            inlineTarget.setAttribute("data-lecture-rendered", "true");
+            revealContainingSection(inlineTarget);
+            addSourceFlowDetails(inlineTarget, sourceFlowGuides[lectureId]);
+            return;
+        }
+
         if (!guide || !main || document.getElementById("lecture-guide")) {
             return;
         }
@@ -628,6 +1467,15 @@
         objectiveBlock.appendChild(createElement("h3", "", "本节授课目标"));
         addList(objectiveBlock, guide.objectives, false);
         card.appendChild(objectiveBlock);
+
+        if (detailedGuide) {
+            addDetailedInitialization(card, detailedGuide.initialization);
+            if (sourceFlowGuides[lectureId]) {
+                addSourceFlowDetails(card, sourceFlowGuides[lectureId]);
+            } else {
+                addFunctionDetails(card, detailedGuide.functions);
+            }
+        }
 
         card.appendChild(createElement("h3", "section-subtitle", "从底层到应用：建议按这条链路讲"));
         var layerGrid = createElement("div", "grid");

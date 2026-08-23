@@ -21,9 +21,9 @@ AD/DA 把 UART 的数字通信扩展到连续世界：ADC 负责把电压采样�
 
 ### 触发器、DMA 和应用任务为什么分开
 
-如果 ADC 完全由主循环启动和等待，CPU 会像一个一直站在水龙头旁边的人，其他任务很难及时运行。参考工程让 TIMER3 CH3 产生稳定触发，让 ADC 在固定节拍采样，再让 DMA 自动把 ADC 数据寄存器搬到内存。这样采样时刻由硬件决定，搬运由 DMA 完成，`ADC_PC0_Task()` 和 `ADC_PC1_Task()` 只负责解释数据、显示电压或通过 `RS485_Printf()` 输出。每一层只做自己擅长的事，时间稳定性和可读性都会更好。
+如果 ADC 完全由主循环启动和等待，CPU 会像一个一直站在水龙头旁边的人，其他任务很难及时运行。当前工程让 TIMER3 CH3 产生稳定触发，让 ADC 在固定节拍采样，再让 DMA 自动把 ADC 数据寄存器搬到内存。这样采样时刻由硬件决定，搬运由 DMA 完成，应用代码直接读取 `ADC_GetPC0Value()` 或 `ADC_GetDACReadbackValue()`，需要显示电压时再调用 `APP_ADC_CodeToVoltage()` 或 `APP_ADC_GetPC0Voltage()`。每一层只做自己擅长的事，时间稳定性和可读性都会更好。
 
-DAC 是反向的量化器。`DAC_PA4_SetValue()` 接收数字码，DAC 根据参考范围生成近似电压；用查表数组连续送出一串码，就能合成正弦、三角或任意测试波形。但 DAC 仍有分辨率、建立时间、负载能力和噪声限制，必须把“数字码正确”和“外部波形满足要求”分成两个验收点。
+DAC 是反向的量化器。`DAC_PA4_SetValue()` 接收数字码，DAC 根据参考范围生成近似电压；当前应用直接复用已有硬件接口，不再为 DAC 设置、读取和回采增加重复 APP 转发。DAC 仍有分辨率、建立时间、负载能力和噪声限制，必须把“数字码正确”和“外部波形满足要求”分成两个验收点。
 
 `adc_value` 只是编码，应用还要确认参考电压、输入通道、缩放关系、滤波方式和输出单位。经过这些解释后，它才会成为 `PC0=1.237 V` 这样的工程信息。
 
@@ -47,22 +47,22 @@ voltage = adc_code × 3.3 ÷ 4095
 ## 3. ADC 链路
 
 ```text
-TIMER3 触发 → ADC 采样保持 → 量化 → ADC 数据寄存器 → DMA → RAM → ADC_PC0_Task/ADC_PC1_Task
+TIMER3 触发 → ADC 采样保持 → 量化 → ADC 数据寄存器 → DMA → RAM → ADC_GetPC0Value/ADC_GetDACReadbackValue
 ```
 
 轮询适合验证；DMA 适合连续采样；定时器触发 + DMA 适合稳定采样率和批处理。
 
 ## 4. 任务层
 
-`ADC_PC0_Task()` 将 `adc_value` 换算成浮点电压；`ADC_PC1_Task()` 可以用整数毫伏输出到 `RS485_Printf()`。高频控制更适合整数单位，显示更适合带单位的浮点格式。
+应用代码可以将 `ADC_GetPC0Value()` 交给 `APP_ADC_GetPC0Voltage()` 换算为浮点伏特；PA4 外接 PC1 后，将 `ADC_GetDACReadbackValue()` 交给 `APP_ADC_CodeToVoltage()`。高频控制可以保留整数编码，显示更适合带单位的浮点格式。
 
 ## 5. DAC
 
-`DAC_PA4_Init()` 配置 PA4，`DAC_PA4_SetValue()` 限制 0～4095 后写入 DAC 数据寄存器。若要输出正弦波，用 `DAC_LUT_LEN` 查表，并由定时器 + DMA 维持固定更新频率。
+`DAC_PA4_Init()` 配置 PA4，`DAC_PA4_SetValue()` 限制 0～4095 后写入 DAC 数据寄存器，`DAC_PA4_GetValue()` 读取当前 DAC 编码。若要输出正弦波，再单独设计查表和定时器 + DMA；当前工程不增加波形功能。
 
 ## 6. 应用层输出
 
-`ADC_PC0_Task()` 把 `adc_value` 换算为 `v_real`，可以调用 `oled_printf()` 显示；`ADC_PC1_Task()` 把编码换算成毫伏后调用 `RS485_Printf("PC1=%u PC1_real=%lu\\r\\n", ...)` 输出。任务表由 `UsrFunction()` 按周期执行，ADC 驱动本身不决定显示格式或通信文本。
+应用函数把 `ADC_GetPC0Value()` 或 `ADC_GetDACReadbackValue()` 读取到的编码交给电压换算函数，再决定是否通过 OLED 或 `RS485_Printf()` 输出。任务表由 `UsrFunction()` 按周期执行，ADC/DAC 硬件驱动本身不决定显示格式或通信文本，也不增加重复的 DAC APP 转发层。
 
 ## 实验验收
 
